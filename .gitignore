@@ -1,0 +1,7 @@
+node_modules/
+*.log
+docs-local/
+vinisa.json
+*.receipt.json
+.env
+*.env

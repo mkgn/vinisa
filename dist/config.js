@@ -1,0 +1,402 @@
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { getPresetConfig } from "./presets.js";
+export const CONFIG_FILE_NAME = ".vinisa.json";
+const POLICY_CACHE_FILE = "vinisa-policy-cache.json";
+export const DEFAULT_ADAPTIVE_QUESTIONS = {
+    base: 2,
+    perNewUnits: 3,
+    perHighRiskFile: 1,
+    min: 1,
+};
+export const DEFAULT_CONFIG = {
+    scopeMode: "branch",
+    maxCommitsPerScan: 10,
+    questionMode: "fixed",
+    maxQuestions: 2,
+    adaptiveQuestions: { ...DEFAULT_ADAPTIVE_QUESTIONS },
+    maxFiles: 3,
+    maxChangedFiles: 25,
+    maxDiffChars: 16000,
+    minChurnToTrigger: 15,
+    highRiskPaths: [],
+    ignorePaths: [],
+    redactTerms: [],
+    allowedSyncRepos: [],
+    skipAllowed: true,
+};
+const VALID_SYNC_TYPES = new Set(["local", "jsonl", "http", "github-issue"]);
+const VALID_PAYLOAD_FORMATS = new Set(["nested", "flat"]);
+const VALID_RISKS = new Set(["low", "medium", "high"]);
+const VALID_QUESTION_MODES = new Set(["fixed", "adaptive"]);
+const VALID_SCOPE_MODES = new Set(["branch", "per-commit"]);
+export const VALID_SKILL_LEVELS = new Set(["intern", "junior", "mid", "senior"]);
+function clampInt(value, fallback, min, max) {
+    if (typeof value !== "number" || !Number.isFinite(value))
+        return fallback;
+    return Math.min(max, Math.max(min, Math.round(value)));
+}
+function toStringArray(value) {
+    if (!Array.isArray(value))
+        return [];
+    return value.filter((item) => typeof item === "string" && item.trim().length > 0);
+}
+export function isAllowedRemoteUrl(rawUrl) {
+    try {
+        const parsed = new URL(rawUrl);
+        if (parsed.protocol === "https:")
+            return true;
+        if (parsed.protocol === "http:" &&
+            (parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost")) {
+            return true;
+        }
+        return false;
+    }
+    catch {
+        return false;
+    }
+}
+function parseSyncConfig(raw) {
+    if (!raw || typeof raw !== "object")
+        return undefined;
+    const obj = raw;
+    const typeRaw = typeof obj.type === "string" ? obj.type.trim() : "local";
+    if (!VALID_SYNC_TYPES.has(typeRaw))
+        return undefined;
+    const labels = toStringArray(obj.labels);
+    const minRiskRaw = typeof obj.minRiskToSync === "string" ? obj.minRiskToSync.trim().toLowerCase() : undefined;
+    const payloadFormatRaw = typeof obj.payloadFormat === "string" ? obj.payloadFormat.trim().toLowerCase() : undefined;
+    return {
+        type: typeRaw,
+        ...(payloadFormatRaw && VALID_PAYLOAD_FORMATS.has(payloadFormatRaw)
+            ? { payloadFormat: payloadFormatRaw }
+            : {}),
+        ...(typeof obj.endpoint === "string" && obj.endpoint.trim() ? { endpoint: obj.endpoint.trim() } : {}),
+        ...(typeof obj.tokenEnv === "string" && obj.tokenEnv.trim() ? { tokenEnv: obj.tokenEnv.trim() } : {}),
+        ...(typeof obj.jsonlPath === "string" && obj.jsonlPath.trim() ? { jsonlPath: obj.jsonlPath.trim() } : {}),
+        ...(typeof obj.repo === "string" && obj.repo.trim() ? { repo: obj.repo.trim() } : {}),
+        ...(typeof obj.tabName === "string" && obj.tabName.trim() ? { tabName: obj.tabName.trim() } : {}),
+        ...(labels.length > 0 ? { labels } : {}),
+        ...(minRiskRaw && VALID_RISKS.has(minRiskRaw) ? { minRiskToSync: minRiskRaw } : {}),
+        timeoutMs: clampInt(obj.timeoutMs, 3000, 500, 30000),
+    };
+}
+function parseSyncTargets(raw) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw))
+        return undefined;
+    const obj = raw;
+    const targets = {};
+    for (const [key, val] of Object.entries(obj)) {
+        const cleanKey = key.trim();
+        if (!cleanKey)
+            continue;
+        const parsed = parseSyncConfig(val);
+        if (parsed)
+            targets[cleanKey] = parsed;
+    }
+    return Object.keys(targets).length > 0 ? targets : undefined;
+}
+function parseAdaptiveConfig(raw, fallback = DEFAULT_ADAPTIVE_QUESTIONS) {
+    if (!raw || typeof raw !== "object")
+        return { ...fallback };
+    const obj = raw;
+    return {
+        base: clampInt(obj.base, fallback.base, 1, 20),
+        perNewUnits: clampInt(obj.perNewUnits, fallback.perNewUnits, 1, 50),
+        perHighRiskFile: clampInt(obj.perHighRiskFile, fallback.perHighRiskFile, 0, 10),
+        min: clampInt(obj.min, fallback.min, 1, 20),
+    };
+}
+export function parseConfigObject(parsed, baseConfig = DEFAULT_CONFIG) {
+    const modeRaw = typeof parsed.questionMode === "string"
+        ? parsed.questionMode.trim().toLowerCase()
+        : baseConfig.questionMode;
+    const questionMode = VALID_QUESTION_MODES.has(modeRaw)
+        ? modeRaw
+        : baseConfig.questionMode;
+    const scopeRaw = typeof parsed.scopeMode === "string"
+        ? parsed.scopeMode.trim().toLowerCase()
+        : baseConfig.scopeMode;
+    const scopeMode = VALID_SCOPE_MODES.has(scopeRaw)
+        ? scopeRaw
+        : baseConfig.scopeMode;
+    const skillRaw = typeof parsed.skillLevel === "string"
+        ? parsed.skillLevel.trim().toLowerCase()
+        : baseConfig.skillLevel;
+    const skillLevel = skillRaw && VALID_SKILL_LEVELS.has(skillRaw)
+        ? skillRaw
+        : undefined;
+    const defaultMax = parsed.questionMode !== undefined && parsed.maxQuestions === undefined
+        ? questionMode === "adaptive"
+            ? 8
+            : 2
+        : baseConfig.maxQuestions;
+    const adaptiveQuestions = parseAdaptiveConfig(parsed.adaptiveQuestions, baseConfig.adaptiveQuestions);
+    if (parsed.sync !== undefined && parsed.syncTargets === undefined) {
+        console.error('Warning: Deprecated top-level "sync" key in .vinisa.json is ignored. Migrate to "syncTargets": { "default": { ... } }.');
+    }
+    const localTargets = parsed.syncTargets !== undefined ? parseSyncTargets(parsed.syncTargets) : undefined;
+    const mergedTargets = baseConfig.syncTargets || localTargets
+        ? { ...(baseConfig.syncTargets ?? {}), ...(localTargets ?? {}) }
+        : undefined;
+    const extendsRaw = typeof parsed.extends === "string" ? parsed.extends.trim() : undefined;
+    const projectRaw = typeof parsed.project === "string" && parsed.project.trim() ? parsed.project.trim() : undefined;
+    return {
+        ...(extendsRaw ? { extends: extendsRaw } : baseConfig.extends ? { extends: baseConfig.extends } : {}),
+        ...(parsed.policyCacheTtlSec !== undefined
+            ? { policyCacheTtlSec: clampInt(parsed.policyCacheTtlSec, 3600, 60, 86400) }
+            : baseConfig.policyCacheTtlSec !== undefined
+                ? { policyCacheTtlSec: baseConfig.policyCacheTtlSec }
+                : {}),
+        ...(projectRaw ? { project: projectRaw } : baseConfig.project ? { project: baseConfig.project } : {}),
+        ...(typeof parsed.baseBranch === "string" && parsed.baseBranch.trim()
+            ? { baseBranch: parsed.baseBranch.trim() }
+            : baseConfig.baseBranch
+                ? { baseBranch: baseConfig.baseBranch }
+                : {}),
+        scopeMode,
+        maxCommitsPerScan: clampInt(parsed.maxCommitsPerScan, baseConfig.maxCommitsPerScan, 1, 50),
+        ...(skillLevel ? { skillLevel } : {}),
+        questionMode,
+        maxQuestions: clampInt(parsed.maxQuestions, defaultMax, 1, 30),
+        adaptiveQuestions,
+        maxFiles: clampInt(parsed.maxFiles, baseConfig.maxFiles, 1, 15),
+        maxChangedFiles: clampInt(parsed.maxChangedFiles, baseConfig.maxChangedFiles, 5, 200),
+        maxDiffChars: clampInt(parsed.maxDiffChars, baseConfig.maxDiffChars, 1000, 100000),
+        minChurnToTrigger: clampInt(parsed.minChurnToTrigger, baseConfig.minChurnToTrigger, 0, 1000),
+        highRiskPaths: parsed.highRiskPaths !== undefined ? toStringArray(parsed.highRiskPaths) : [...baseConfig.highRiskPaths],
+        ignorePaths: parsed.ignorePaths !== undefined ? toStringArray(parsed.ignorePaths) : [...baseConfig.ignorePaths],
+        redactTerms: parsed.redactTerms !== undefined ? toStringArray(parsed.redactTerms) : [...baseConfig.redactTerms],
+        allowedSyncRepos: parsed.allowedSyncRepos !== undefined ? toStringArray(parsed.allowedSyncRepos) : [...baseConfig.allowedSyncRepos],
+        skipAllowed: typeof parsed.skipAllowed === "boolean" ? parsed.skipAllowed : baseConfig.skipAllowed,
+        ...(mergedTargets && Object.keys(mergedTargets).length > 0 ? { syncTargets: mergedTargets } : {}),
+    };
+}
+export function computeQuestionBudget(config, totalAddedUnits, highRiskFileCount) {
+    if (config.questionMode === "fixed") {
+        return {
+            recommendedQuestions: config.maxQuestions,
+            questionBreakdown: `fixed max ${config.maxQuestions}`,
+        };
+    }
+    const a = config.adaptiveQuestions;
+    const fromUnits = Math.floor(Math.max(0, totalAddedUnits) / a.perNewUnits);
+    const extraHighRiskFiles = Math.max(0, highRiskFileCount - 1);
+    const fromRisk = extraHighRiskFiles * a.perHighRiskFile;
+    const raw = a.base + fromUnits + fromRisk;
+    const recommendedQuestions = Math.min(config.maxQuestions, Math.max(a.min, raw));
+    const parts = [`base ${a.base}`];
+    if (fromUnits > 0)
+        parts.push(`+${fromUnits} (${totalAddedUnits} added units)`);
+    if (fromRisk > 0)
+        parts.push(`+${fromRisk} (${highRiskFileCount} high-risk files)`);
+    if (raw > config.maxQuestions)
+        parts.push(`capped at max ${config.maxQuestions}`);
+    return {
+        recommendedQuestions,
+        questionBreakdown: parts.join(" "),
+    };
+}
+export function resolveEffectiveSyncTargets(config) {
+    const baseTargets = {};
+    for (const [id, cfg] of Object.entries(config.syncTargets ?? {})) {
+        const upperId = id.toUpperCase().replace(/[^A-Z0-9]+/g, "_");
+        const envTargetUrl = process.env[`VINISA_SYNC_URL_${upperId}`]?.trim();
+        const envTargetTokenName = `VINISA_SYNC_TOKEN_${upperId}`;
+        const tokenEnv = cfg.tokenEnv ?? (process.env[envTargetTokenName]?.trim() ? envTargetTokenName : undefined);
+        baseTargets[id] = {
+            ...cfg,
+            ...(envTargetUrl ? { endpoint: envTargetUrl } : {}),
+            ...(tokenEnv ? { tokenEnv } : {}),
+        };
+    }
+    const globalUrl = process.env.VINISA_SYNC_URL?.trim();
+    if (globalUrl) {
+        const httpKeys = Object.entries(baseTargets)
+            .filter(([, cfg]) => cfg.type === "http")
+            .map(([id]) => id);
+        if (httpKeys.length === 1) {
+            const onlyKey = httpKeys[0];
+            baseTargets[onlyKey] = {
+                ...baseTargets[onlyKey],
+                endpoint: globalUrl,
+                tokenEnv: baseTargets[onlyKey].tokenEnv ?? "VINISA_SYNC_TOKEN",
+            };
+        }
+        else if (httpKeys.length === 0) {
+            baseTargets.default = {
+                type: "http",
+                endpoint: globalUrl,
+                tokenEnv: "VINISA_SYNC_TOKEN",
+                timeoutMs: 3000,
+            };
+        }
+    }
+    return baseTargets;
+}
+export function resolveEffectiveSkillLevel(config, cliOverride) {
+    if (cliOverride)
+        return cliOverride;
+    const envRaw = process.env.VINISA_SKILL_LEVEL?.trim().toLowerCase();
+    if (envRaw && VALID_SKILL_LEVELS.has(envRaw)) {
+        return envRaw;
+    }
+    return config.skillLevel;
+}
+export function loadRepoConfig(repoPath, presetOverride) {
+    if (presetOverride) {
+        return {
+            config: getPresetConfig(presetOverride),
+            source: "preset",
+        };
+    }
+    const configPath = path.join(repoPath, CONFIG_FILE_NAME);
+    if (!fs.existsSync(configPath)) {
+        return {
+            config: {
+                ...DEFAULT_CONFIG,
+                adaptiveQuestions: { ...DEFAULT_ADAPTIVE_QUESTIONS },
+            },
+            source: "default",
+        };
+    }
+    let parsed;
+    try {
+        parsed = JSON.parse(fs.readFileSync(configPath, "utf8"));
+    }
+    catch (err) {
+        throw new Error(`Invalid ${CONFIG_FILE_NAME} in ${repoPath}: ${err.message}`);
+    }
+    return {
+        config: parseConfigObject(parsed, DEFAULT_CONFIG),
+        source: ".vinisa.json",
+        path: configPath,
+    };
+}
+function getCachePath(repoPath) {
+    try {
+        const out = execFileSync("git", ["-C", repoPath, "rev-parse", "--git-path", POLICY_CACHE_FILE], {
+            encoding: "utf8",
+            stdio: ["ignore", "pipe", "ignore"],
+        }).trim();
+        if (out) {
+            return path.isAbsolute(out) ? out : path.resolve(repoPath, out);
+        }
+    }
+    catch {
+        // Fallback when git is unavailable.
+    }
+    const gitDir = path.join(repoPath, ".git");
+    if (!fs.existsSync(gitDir) || !fs.statSync(gitDir).isDirectory())
+        return null;
+    return path.join(gitDir, POLICY_CACHE_FILE);
+}
+function readPolicyCache(cachePath, url) {
+    if (!cachePath || !fs.existsSync(cachePath))
+        return null;
+    try {
+        const parsed = JSON.parse(fs.readFileSync(cachePath, "utf8"));
+        if (parsed && parsed.url === url && typeof parsed.fetchedAt === "number" && parsed.policy && typeof parsed.policy === "object") {
+            return parsed;
+        }
+    }
+    catch {
+        // Ignore corrupted cache.
+    }
+    return null;
+}
+function writePolicyCache(cachePath, entry) {
+    if (!cachePath)
+        return;
+    try {
+        fs.writeFileSync(cachePath, `${JSON.stringify(entry, null, 2)}\n`, "utf8");
+    }
+    catch {
+        // Cache write failure is non-fatal.
+    }
+}
+export async function loadRepoConfigWithExtends(repoPath, presetOverride) {
+    if (presetOverride) {
+        return loadRepoConfig(repoPath, presetOverride);
+    }
+    const localLoaded = loadRepoConfig(repoPath);
+    const extendsUrl = localLoaded.config.extends;
+    if (!extendsUrl || !isAllowedRemoteUrl(extendsUrl)) {
+        return localLoaded;
+    }
+    const configPath = path.join(repoPath, CONFIG_FILE_NAME);
+    const rawLocal = fs.existsSync(configPath)
+        ? JSON.parse(fs.readFileSync(configPath, "utf8"))
+        : {};
+    const ttlMs = (localLoaded.config.policyCacheTtlSec ?? 3600) * 1000;
+    const cachePath = getCachePath(repoPath);
+    const cached = readPolicyCache(cachePath, extendsUrl);
+    let remoteRaw = null;
+    if (cached && Date.now() - cached.fetchedAt < ttlMs) {
+        remoteRaw = cached.policy;
+    }
+    else {
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 2500);
+        const headers = { accept: "application/json" };
+        const token = process.env.VINISA_SYNC_TOKEN?.trim() || process.env.GITHUB_TOKEN?.trim() || process.env.GH_TOKEN?.trim();
+        if (token) {
+            headers.authorization = `Bearer ${token}`;
+        }
+        try {
+            const res = await fetch(extendsUrl, { headers, signal: controller.signal });
+            if (res.ok) {
+                const data = (await res.json());
+                if (data && typeof data === "object" && !Array.isArray(data)) {
+                    remoteRaw = data;
+                    writePolicyCache(cachePath, { url: extendsUrl, fetchedAt: Date.now(), policy: remoteRaw });
+                }
+            }
+        }
+        catch {
+            // Offline fallback to stale cache or local config.
+        }
+        finally {
+            clearTimeout(timeout);
+        }
+        if (!remoteRaw && cached) {
+            remoteRaw = cached.policy;
+        }
+    }
+    if (!remoteRaw) {
+        return localLoaded;
+    }
+    // Never allow chained remote extends (prevents redirect loops / SSRF chains).
+    const safeRemote = { ...remoteRaw };
+    delete safeRemote.extends;
+    // FR-2: Org lockedKeys cannot be overridden by repo-level .vinisa.json (supports "syncTargets.<id>").
+    const lockedKeys = toStringArray(safeRemote.lockedKeys);
+    const filteredLocal = { ...rawLocal };
+    for (const key of lockedKeys) {
+        if (key.startsWith("syncTargets.")) {
+            const targetId = key.slice("syncTargets.".length);
+            if (filteredLocal.syncTargets && typeof filteredLocal.syncTargets === "object") {
+                const localMap = { ...filteredLocal.syncTargets };
+                delete localMap[targetId];
+                filteredLocal.syncTargets = localMap;
+            }
+            continue;
+        }
+        if (key in safeRemote) {
+            delete filteredLocal[key];
+        }
+    }
+    const remoteParsed = parseConfigObject(safeRemote, DEFAULT_CONFIG);
+    const merged = parseConfigObject(filteredLocal, remoteParsed);
+    if (lockedKeys.length > 0) {
+        merged.lockedKeys = lockedKeys;
+    }
+    return {
+        config: merged,
+        source: "remote+local",
+        path: localLoaded.path,
+        extendsUrl,
+        ...(lockedKeys.length > 0 ? { lockedKeys } : {}),
+    };
+}

@@ -1,0 +1,21 @@
+{
+  "project": "vinisa",
+  "questionMode": "adaptive",
+  "maxQuestions": 8,
+  "adaptiveQuestions": {
+    "base": 2,
+    "perNewUnits": 3,
+    "perHighRiskFile": 1,
+    "min": 1
+  },
+  "skipAllowed": true,
+  "syncTargets": {
+    "issues": {
+      "type": "github-issue",
+      "repo": "mkgn/vinisa",
+      "tokenEnv": "GITHUB_TOKEN",
+      "labels": ["vinisa"],
+      "minRiskToSync": "low"
+    }
+  }
+}

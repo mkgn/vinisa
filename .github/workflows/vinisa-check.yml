@@ -1,0 +1,27 @@
+name: Vinisa PR Walkthrough Check
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+jobs:
+  vinisa-check:
+    name: Vinisa Walkthrough Check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout PR branch
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Build Vinisa CLI
+        run: npm ci && npm run build
+
+      - name: Check PR for Vinisa Walkthrough (non-blocking warn mode)
+        # Change --mode warn to --mode require when ready to enforce on high-risk PRs.
+        run: node dist/cli.js ci-check . --mode warn

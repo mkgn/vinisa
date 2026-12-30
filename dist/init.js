@@ -1,0 +1,130 @@
+import fs from "node:fs";
+import path from "node:path";
+import { CONFIG_FILE_NAME, isAllowedRemoteUrl, parseConfigObject } from "./config.js";
+import { buildAgentsSnippet, buildCopilotInstructionsSnippet, buildCursorRuleMdc, buildDefaultSkillMd, DEFAULT_CLI_RUNNER, getPresetConfig, } from "./presets.js";
+const MD_MARKER_START = "<!-- >>> vinisa >>> -->";
+const MD_MARKER_END = "<!-- <<< vinisa <<< -->";
+const MD_BLOCK_REGEX = new RegExp(`${MD_MARKER_START}[\\s\\S]*?${MD_MARKER_END}\\r?\\n?`, "m");
+function upsertMarkedMarkdown(filePath, snippet) {
+    const block = `${MD_MARKER_START}\n${snippet.trim()}\n${MD_MARKER_END}`;
+    const dir = path.dirname(filePath);
+    if (!fs.existsSync(dir)) {
+        fs.mkdirSync(dir, { recursive: true });
+    }
+    if (!fs.existsSync(filePath)) {
+        fs.writeFileSync(filePath, `${block}\n`, "utf8");
+        return "created";
+    }
+    const existing = fs.readFileSync(filePath, "utf8");
+    if (MD_BLOCK_REGEX.test(existing)) {
+        const next = existing.replace(MD_BLOCK_REGEX, `${block}\n`);
+        fs.writeFileSync(filePath, next, "utf8");
+        return "updated";
+    }
+    const sep = existing.endsWith("\n") ? "\n" : "\n\n";
+    fs.writeFileSync(filePath, `${existing}${sep}${block}\n`, "utf8");
+    return "updated";
+}
+function writeDirectFile(filePath, content, overwrite) {
+    const dir = path.dirname(filePath);
+    if (!fs.existsSync(dir)) {
+        fs.mkdirSync(dir, { recursive: true });
+    }
+    const exists = fs.existsSync(filePath);
+    if (exists && !overwrite) {
+        return "kept";
+    }
+    fs.writeFileSync(filePath, content, "utf8");
+    return exists ? "updated" : "created";
+}
+async function fetchText(url) {
+    if (!isAllowedRemoteUrl(url)) {
+        throw new Error(`Remote URL must use HTTPS (or localhost for testing): ${url}`);
+    }
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 5000);
+    const headers = {};
+    const token = process.env.VINISA_SYNC_TOKEN?.trim() || process.env.GITHUB_TOKEN?.trim() || process.env.GH_TOKEN?.trim();
+    if (token) {
+        headers.authorization = `Bearer ${token}`;
+    }
+    try {
+        const res = await fetch(url, { headers, signal: controller.signal });
+        if (!res.ok)
+            return null;
+        return await res.text();
+    }
+    finally {
+        clearTimeout(timeout);
+    }
+}
+export async function initRepository(options) {
+    const repoPath = path.resolve(options.repoPath);
+    const preset = options.preset ?? "standard";
+    const runner = options.runner?.trim() || DEFAULT_CLI_RUNNER;
+    const files = [];
+    let configObj = getPresetConfig(preset);
+    let skillContent = buildDefaultSkillMd(runner);
+    let remoteSkillFetched = false;
+    if (options.fromUrl) {
+        const cleanBase = options.fromUrl.trim().replace(/\/+$/, "");
+        const isDirectJson = /\.json$/i.test(cleanBase);
+        const configUrl = isDirectJson ? cleanBase : `${cleanBase}/.vinisa.json`;
+        const skillUrl = isDirectJson ? null : `${cleanBase}/SKILL.md`;
+        if (!options.skillsOnly) {
+            const rawCfg = await fetchText(configUrl);
+            if (!rawCfg) {
+                throw new Error(`Could not fetch remote config from ${configUrl}`);
+            }
+            const parsed = JSON.parse(rawCfg);
+            configObj = parseConfigObject(parsed, configObj);
+        }
+        if (skillUrl) {
+            const remoteSkill = await fetchText(skillUrl);
+            if (remoteSkill && remoteSkill.trim().length > 0) {
+                skillContent = remoteSkill;
+                remoteSkillFetched = true;
+            }
+        }
+    }
+    // 1. .vinisa.json (unless skillsOnly)
+    if (!options.skillsOnly) {
+        const cfgPath = path.join(repoPath, CONFIG_FILE_NAME);
+        const cfgStatus = writeDirectFile(cfgPath, `${JSON.stringify(configObj, null, 2)}\n`, Boolean(options.force || options.fromUrl));
+        files.push({ file: CONFIG_FILE_NAME, status: cfgStatus });
+    }
+    // 2. Universal Agent Skill (.agents/skills/vinisa/SKILL.md)
+    const universalSkillPath = path.join(repoPath, ".agents", "skills", "vinisa", "SKILL.md");
+    files.push({
+        file: ".agents/skills/vinisa/SKILL.md",
+        status: writeDirectFile(universalSkillPath, skillContent, true),
+    });
+    // 3. Cursor rule (.cursor/rules/vinisa.mdc)
+    const cursorRulePath = path.join(repoPath, ".cursor", "rules", "vinisa.mdc");
+    files.push({
+        file: ".cursor/rules/vinisa.mdc",
+        status: writeDirectFile(cursorRulePath, buildCursorRuleMdc(runner), true),
+    });
+    // 4. AGENTS.md (marker-safe upsert)
+    const agentsPath = path.join(repoPath, "AGENTS.md");
+    files.push({
+        file: "AGENTS.md",
+        status: upsertMarkedMarkdown(agentsPath, buildAgentsSnippet(runner)),
+    });
+    // 5. GitHub Copilot instructions (if .github/ exists or --all)
+    const githubDir = path.join(repoPath, ".github");
+    if (options.allIdes || fs.existsSync(githubDir)) {
+        const copilotPath = path.join(githubDir, "copilot-instructions.md");
+        files.push({
+            file: ".github/copilot-instructions.md",
+            status: upsertMarkedMarkdown(copilotPath, buildCopilotInstructionsSnippet(runner)),
+        });
+    }
+    return {
+        repoPath,
+        preset,
+        ...(options.fromUrl ? { fromUrl: options.fromUrl } : {}),
+        ...(options.fromUrl ? { remoteSkillFetched } : {}),
+        files,
+    };
+}
