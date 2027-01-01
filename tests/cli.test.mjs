@@ -46,7 +46,7 @@ import {
   resolveEffectiveSkillLevel,
   resolveEffectiveSyncTargets,
 } from "../dist/config.js";
-import { initRepository } from "../dist/init.js";
+import { initRepository, upgradeRepository } from "../dist/init.js";
 import { evaluateAnswerQuality } from "../dist/quality.js";
 import { evaluateCiCheck, extractVinisaTag } from "../dist/ci.js";
 import {
@@ -1604,7 +1604,7 @@ test("save is local-only by default, --sync opts in, --version prints v0.5.0, an
     const verOut = execFileSync("node", [path.resolve("dist/cli.js"), "--version"], {
       encoding: "utf8",
     });
-    assert.equal(verOut.trim(), "vinisa v0.5.0-beta.1");
+    assert.equal(verOut.trim(), "vinisa v0.5.0-beta.2");
 
     // 2. strict: true rejects unknown flag with exit code 2
     let unknownExit = 0;
@@ -1765,7 +1765,7 @@ test("FR-11 analyze classifies depth (0-3), assigns gap tags, builds heat map, a
         res.end(
           JSON.stringify({
             message: {
-              content: '[{"i":0,"depth":0,"tags":["security-auth","needs-architecture-knowledge"]}]',
+              content: '[{"i":0,"depth":0,"tags":["security-auth","architecture-boundaries"]}]',
             },
           })
         );
@@ -1785,8 +1785,46 @@ test("FR-11 analyze classifies depth (0-3), assigns gap tags, builds heat map, a
     });
     assert.equal(refined.refinedCount, 1);
     assert.equal(refined.items[0].source, "llm");
-    assert.deepEqual(refined.items[0].gapTags, ["security-auth", "needs-architecture-knowledge"]);
+    assert.deepEqual(refined.items[0].gapTags, ["security-auth", "architecture-boundaries"]);
   } finally {
     await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("upgradeRepository migrates legacy sync key, sets schemaVersion, and preserves hook mode", async () => {
+  const repo = initTempGitRepo("vinisa-upgrade-");
+  try {
+    fs.writeFileSync(
+      path.join(repo, ".vinisa.json"),
+      JSON.stringify({
+        project: "legacy-app",
+        sync: { type: "http", payloadFormat: "flat", timeoutMs: 5000 },
+      }),
+      "utf8"
+    );
+    installHook(repo, "pre-commit", "npx --yes github:mkgn/vinisa#v0.4.0", "require");
+
+    const res = await upgradeRepository({ repoPath: repo });
+    assert.equal(res.configMigration, "migrated");
+    assert.equal(res.hooks.length, 1);
+    assert.equal(res.hooks[0].mode, "require");
+
+    const cfg = JSON.parse(fs.readFileSync(path.join(repo, ".vinisa.json"), "utf8"));
+    assert.equal(cfg.schemaVersion, 1);
+    assert.equal(cfg.sync, undefined);
+    assert.equal(cfg.syncTargets.default.type, "http");
+    assert.equal(cfg.syncTargets.default.payloadFormat, "flat");
+
+    const hookText = fs.readFileSync(res.hooks[0].hookPath, "utf8");
+    assert.ok(hookText.includes("--mode require"));
+    assert.ok(hookText.includes("npx --yes vinisa-cli"));
+
+    // Untracked-files hint on fresh repo
+    fs.writeFileSync(path.join(repo, "new-file.ts"), "export const x = 1;\n", "utf8");
+    const scanRes = scanRepository({ repoPath: repo });
+    assert.equal(scanRes.skippedLowRisk, true);
+    assert.match(scanRes.skipReason ?? "", /untracked/i);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
   }
 });

@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { getPresetConfig } from "./presets.js";
 export const CONFIG_FILE_NAME = ".vinisa.json";
+export const CURRENT_SCHEMA_VERSION = 1;
 const POLICY_CACHE_FILE = "vinisa-policy-cache.json";
 export const DEFAULT_ADAPTIVE_QUESTIONS = {
     base: 2,
@@ -133,16 +134,25 @@ export function parseConfigObject(parsed, baseConfig = DEFAULT_CONFIG) {
             : 2
         : baseConfig.maxQuestions;
     const adaptiveQuestions = parseAdaptiveConfig(parsed.adaptiveQuestions, baseConfig.adaptiveQuestions);
+    let legacySyncTarget;
     if (parsed.sync !== undefined && parsed.syncTargets === undefined) {
-        console.error('Warning: Deprecated top-level "sync" key in .vinisa.json is ignored. Migrate to "syncTargets": { "default": { ... } }.');
+        console.error('Warning: Deprecated top-level "sync" key in .vinisa.json detected. Auto-mapped to "syncTargets.default" — run "vinisa upgrade" to migrate.');
+        const parsedLegacy = parseSyncTargets({ default: parsed.sync });
+        if (parsedLegacy && Object.keys(parsedLegacy).length > 0) {
+            legacySyncTarget = parsedLegacy;
+        }
     }
-    const localTargets = parsed.syncTargets !== undefined ? parseSyncTargets(parsed.syncTargets) : undefined;
+    const localTargets = parsed.syncTargets !== undefined ? parseSyncTargets(parsed.syncTargets) : legacySyncTarget;
+    const schemaVersionRaw = typeof parsed.schemaVersion === "number" && Number.isFinite(parsed.schemaVersion)
+        ? Math.round(parsed.schemaVersion)
+        : baseConfig.schemaVersion;
     const mergedTargets = baseConfig.syncTargets || localTargets
         ? { ...(baseConfig.syncTargets ?? {}), ...(localTargets ?? {}) }
         : undefined;
     const extendsRaw = typeof parsed.extends === "string" ? parsed.extends.trim() : undefined;
     const projectRaw = typeof parsed.project === "string" && parsed.project.trim() ? parsed.project.trim() : undefined;
     return {
+        ...(schemaVersionRaw !== undefined ? { schemaVersion: schemaVersionRaw } : {}),
         ...(extendsRaw ? { extends: extendsRaw } : baseConfig.extends ? { extends: baseConfig.extends } : {}),
         ...(parsed.policyCacheTtlSec !== undefined
             ? { policyCacheTtlSec: clampInt(parsed.policyCacheTtlSec, 3600, 60, 86400) }

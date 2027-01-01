@@ -248,7 +248,16 @@ export function scanRepository(options: ScanOptions): ScanResult {
 
   if (changedFiles.length === 0) {
     skippedLowRisk = true;
-    skipReason = "No diff changes detected.";
+    let hasUntracked = false;
+    try {
+      const statusOut = runGit(repoPath, ["status", "--porcelain"]);
+      hasUntracked = statusOut.split(/\r?\n/).some((line) => line.startsWith("?? "));
+    } catch {
+      // Ignore status errors.
+    }
+    skipReason = hasUntracked
+      ? "No tracked diff changes detected, but untracked files exist. Stage them with `git add` and re-run with `--staged`."
+      : "No diff changes detected.";
   } else if (activeFiles.length === 0) {
     skippedLowRisk = true;
     skipReason = "Only ignored/non-code files changed.";

@@ -41,6 +41,7 @@ export interface SyncTargetStatus {
     issueUrl?: string;
 }
 export interface ReceiptConfig {
+    schemaVersion?: number;
     extends?: string;
     policyCacheTtlSec?: number;
     lockedKeys?: string[];

@@ -82,7 +82,7 @@ export function evaluateCiCheck(
     };
   }
 
-  const hint = `No Vinisa walkthrough found in PR description for ${scan.project} (risk=${scan.riskLevel}, ${scan.topFiles.length} top file(s)). Run "npx vinisa scan ." and attach via "npx vinisa pr .".`;
+  const hint = `No Vinisa walkthrough found in PR description for ${scan.project} (risk=${scan.riskLevel}, ${scan.topFiles.length} top file(s)). Run "npx vinisa-cli scan ." and attach via "npx vinisa-cli pr .".`;
   if (mode === "warn") {
     return {
       ok: true,

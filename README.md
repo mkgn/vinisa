@@ -132,8 +132,8 @@ npx vinisa-cli init . --preset standard --all
 # Pull manager-hosted .vinisa.json + custom SKILL.md
 npx vinisa-cli init . --from https://raw.githubusercontent.com/my-org/vinisa-config/main --all
 
-# Refresh skill/rule files later (leaves .vinisa.json untouched)
-npx vinisa-cli update-skills .
+# Upgrade an existing project (migrates .vinisa.json, refreshes skills, updates hooks in place)
+npx vinisa-cli upgrade .
 ```
 
 All generated files use `<!-- >>> vinisa >>> -->` markers so existing Copilot/agent instructions are preserved. Commit them so teammates get Vinisa automatically in whichever IDE they open, and add `[projectname].json` and `.env` to `.gitignore`.
@@ -197,7 +197,7 @@ vinisa analyze [dir] [--since 30d] [--repos a,b | --jsonl <path>] [--project <na
 - `search`: zero-key weighted retriever (Agent-Native RAG in chat), with optional `--ask` / `--local` LLM synthesis.
 - `report`: client-ready Human Verification export with automatic secret/`redactTerms` scrubbing.
 - `digest`: cross-repo lead triage feed grouped by project and `needs-review` (never a developer leaderboard).
-- `analyze`: batch skill-gap analyzer aggregated strictly by project and topic (never by developer). Scores comprehension depth (`0–3`), assigns standardized gap tags (`security-auth`, `concurrency`, `sql-migrations`, `design-patterns`, `needs-architecture-knowledge`, etc.), builds a team heat map, and suggests training sessions. Runs zero-key heuristics by default or refines batches via Ollama/BYOK with `--local` / `--ask`.
+- `analyze`: batch skill-gap analyzer aggregated strictly by project and topic (never by developer). Scores comprehension depth (`0–3`), assigns standardized gap tags (`security-auth`, `concurrency`, `sql-migrations`, `design-patterns`, `architecture-boundaries`, etc.), builds a team heat map, and suggests training sessions. Runs zero-key heuristics by default or refines batches via Ollama/BYOK with `--local` / `--ask`.
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/mkgn/vinisa/main/docs/assets/vinisa-analyze-summary.jpg" alt="Vinisa analysis summary and focus areas" width="760" />

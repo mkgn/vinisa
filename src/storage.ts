@@ -10,8 +10,8 @@ export function sanitizeFileName(projectName: string): string {
   return cleaned || "project";
 }
 
-export function getLogFilePath(projectName: string, outDir?: string): string {
-  const dir = outDir ? path.resolve(outDir) : process.cwd();
+export function getLogFilePath(projectName: string, outDir?: string, repoPath?: string): string {
+  const dir = outDir ? path.resolve(outDir) : repoPath ? path.resolve(repoPath) : process.cwd();
   return path.join(dir, `${sanitizeFileName(projectName)}.json`);
 }
 
@@ -20,7 +20,7 @@ export function loadProjectLog(
   repoPath: string,
   outDir?: string
 ): ProjectLog {
-  const filePath = getLogFilePath(projectName, outDir);
+  const filePath = getLogFilePath(projectName, outDir, repoPath);
   if (!fs.existsSync(filePath)) {
     return {
       project: projectName,
@@ -58,7 +58,7 @@ export function appendSession(
   session: SessionEntry,
   outDir?: string
 ): string {
-  const filePath = getLogFilePath(projectName, outDir);
+  const filePath = getLogFilePath(projectName, outDir, repoPath);
   const dir = path.dirname(filePath);
   if (!fs.existsSync(dir)) {
     fs.mkdirSync(dir, { recursive: true });
@@ -85,7 +85,7 @@ export function updateSessionTargetResult(
   },
   outDir?: string
 ): boolean {
-  const filePath = getLogFilePath(projectName, outDir);
+  const filePath = getLogFilePath(projectName, outDir, repoPath);
   if (!fs.existsSync(filePath)) return false;
 
   const log = loadProjectLog(projectName, repoPath, outDir);

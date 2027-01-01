@@ -1,7 +1,7 @@
 import { parseSinceToDate } from "./digest.js";
 import { completeLlmPrompt } from "./llm.js";
 export const STANDARD_GAP_TAGS = [
-    "needs-architecture-knowledge",
+    "architecture-boundaries",
     "design-patterns",
     "concurrency",
     "security-auth",
@@ -36,7 +36,7 @@ const TAG_RULES = [
         pattern: /\b(pattern|interface|factory|strategy|adapter|observer|singleton|di|dependency\s*injection|generic|reflection|abstraction|resolver)\b/i,
     },
     {
-        tag: "needs-architecture-knowledge",
+        tag: "architecture-boundaries",
         pattern: /\b(architect|boundary|layer|module|service|controller|middleware|lifecycle|pipeline|coupling|contract|global\s*handler|context)\b/i,
     },
     {
@@ -62,7 +62,7 @@ const RECOMMENDATION_MAP = {
     "sql-migrations": "Pair on migration safety, indexing, and rollback checks before schema changes merge.",
     "error-handling": "Review failure-mode standards (fail-closed defaults, timeouts, global exception propagation).",
     "design-patterns": "Host a lightweight design-pattern walkthrough tied to new interfaces/adapters added in recent PRs.",
-    "needs-architecture-knowledge": "Share a 1-page module-boundary diagram and walk through request flow end-to-end.",
+    "architecture-boundaries": "Share a 1-page module-boundary diagram and walk through request flow end-to-end.",
     "os-native-apis": "Document platform edge cases (Windows/POSIX paths, subprocess execution, browser rendering).",
     performance: "Review caching, batching, and memory/resource disposal patterns on hot paths.",
     "testing-strategy": "Add a checklist for edge-case and regression tests on high-risk PRs.",

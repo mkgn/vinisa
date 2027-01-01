@@ -1,6 +1,6 @@
 import type { ProjectLog, SessionEntry } from "./types.js";
 export declare function sanitizeFileName(projectName: string): string;
-export declare function getLogFilePath(projectName: string, outDir?: string): string;
+export declare function getLogFilePath(projectName: string, outDir?: string, repoPath?: string): string;
 export declare function loadProjectLog(projectName: string, repoPath: string, outDir?: string): ProjectLog;
 export declare function findSessionByDiffHash(projectName: string, repoPath: string, diffHash: string, outDir?: string): SessionEntry | null;
 export declare function appendSession(projectName: string, repoPath: string, session: SessionEntry, outDir?: string): string;

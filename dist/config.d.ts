@@ -1,5 +1,6 @@
 import type { AdaptiveQuestionsConfig, PresetName, ReceiptConfig, SkillLevel, SyncConfig } from "./types.js";
 export declare const CONFIG_FILE_NAME = ".vinisa.json";
+export declare const CURRENT_SCHEMA_VERSION = 1;
 export declare const DEFAULT_ADAPTIVE_QUESTIONS: AdaptiveQuestionsConfig;
 export declare const DEFAULT_CONFIG: ReceiptConfig;
 export declare const VALID_SKILL_LEVELS: Set<SkillLevel>;

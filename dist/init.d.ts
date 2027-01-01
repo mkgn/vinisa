@@ -1,3 +1,4 @@
+import { type HookResult } from "./hook.js";
 import type { PresetName } from "./types.js";
 export interface InitOptions {
     repoPath: string;
@@ -20,3 +21,16 @@ export interface InitResult {
     files: InitFileOutcome[];
 }
 export declare function initRepository(options: InitOptions): Promise<InitResult>;
+export interface UpgradeResult {
+    repoPath: string;
+    configMigration: "migrated" | "up-to-date" | "not-found";
+    configChanges: string[];
+    files: InitFileOutcome[];
+    hooks: HookResult[];
+}
+export declare function upgradeRepository(options: {
+    repoPath: string;
+    fromUrl?: string;
+    runner?: string;
+    allIdes?: boolean;
+}): Promise<UpgradeResult>;

@@ -8,3 +8,4 @@ export interface HookResult {
 }
 export declare function installHook(repoRoot: string, hookType: HookType, customRunner?: string, mode?: HookMode): HookResult;
 export declare function uninstallHook(repoRoot: string, hookType: HookType): HookResult;
+export declare function upgradeInstalledHooks(repoRoot: string, customRunner?: string): HookResult[];

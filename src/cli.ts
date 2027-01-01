@@ -36,7 +36,8 @@ import {
 } from "./search.js";
 import { getGitRoot, getProjectName, scanRepository, scanRepositoryPerCommit } from "./git.js";
 import { installHook, uninstallHook, type HookMode, type HookType } from "./hook.js";
-import { initRepository } from "./init.js";
+import { initRepository, upgradeRepository } from "./init.js";
+import { CURRENT_SCHEMA_VERSION } from "./config.js";
 import { DEFAULT_CLI_RUNNER, PRESET_NAMES } from "./presets.js";
 import { evaluateAnswerQuality } from "./quality.js";
 import { redactSecrets } from "./redact.js";
@@ -79,6 +80,7 @@ vinisa (විනිස) v${getCliVersion()} — Zero-key Git diff Q&A & PR Walk
 Usage:
   vinisa init [project-path] [options]       Set up .vinisa.json + multi-IDE agent skills in 10s
   vinisa update-skills [project-path]        Refresh agent skill/rule files (optional --from <url>)
+  vinisa upgrade [project-path]              Migrate .vinisa.json, refresh skills & update hooks
   vinisa scan [project-path] [options]       Scan Git diff & output risk-scored JSON
   vinisa save [project-path] [options]       Save human Q&A locally to [projectname].json (no network)
   vinisa sync [project-path] [options]       Push unsynced local sessions to configured syncTargets
@@ -341,6 +343,7 @@ async function main(): Promise<void> {
   const knownCommands = new Set([
     "init",
     "update-skills",
+    "upgrade",
     "scan",
     "save",
     "sync",
@@ -394,6 +397,18 @@ async function main(): Promise<void> {
       throw new Error(`Invalid --level "${values.level}". Use: intern, junior, mid, or senior.`);
     }
     skillLevelOverride = lvl;
+  }
+
+  if (command === "upgrade") {
+    const repoRoot = getGitRoot(targetPath);
+    const res = await upgradeRepository({
+      repoPath: repoRoot,
+      fromUrl: typeof values.from === "string" ? values.from : undefined,
+      runner: typeof values.runner === "string" ? values.runner : undefined,
+      allIdes: Boolean(values.all),
+    });
+    console.log(JSON.stringify(res, null, 2));
+    return;
   }
 
   if (command === "init" || command === "update-skills") {
@@ -885,7 +900,7 @@ async function main(): Promise<void> {
     loadLocalEnv(repoPath);
     const loaded = await loadRepoConfigWithExtends(repoPath, presetOverride);
     const project = getProjectName(repoPath, loaded.config.project);
-    const logPath = getLogFilePath(project, outDir);
+    const logPath = getLogFilePath(project, outDir, repoPath);
     const log = loadProjectLog(project, repoPath, outDir);
 
     if (values.json) {
@@ -1223,6 +1238,10 @@ async function main(): Promise<void> {
         project: getProjectName(repoPath, loaded.config.project),
         repoPath,
         configSource: loaded.source,
+        schemaVersion: loaded.config.schemaVersion ?? "unversioned",
+        ...(loaded.config.schemaVersion !== CURRENT_SCHEMA_VERSION && loaded.source !== "default"
+          ? { upgradeHint: 'Run "vinisa upgrade ." to migrate .vinisa.json, refresh skills, and update hooks.' }
+          : {}),
       };
     } catch (err) {
       checks.gitRepo = { ok: false, error: (err as Error).message };

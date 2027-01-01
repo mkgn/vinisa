@@ -1,7 +1,7 @@
 import { type DetectedLlmProvider } from "./llm.js";
 import type { SearchableQa } from "./search.js";
 export type ComprehensionDepth = 0 | 1 | 2 | 3;
-export declare const STANDARD_GAP_TAGS: readonly ["needs-architecture-knowledge", "design-patterns", "concurrency", "security-auth", "sql-migrations", "error-handling", "os-native-apis", "performance", "testing-strategy", "domain-logic", "ai-delegation"];
+export declare const STANDARD_GAP_TAGS: readonly ["architecture-boundaries", "design-patterns", "concurrency", "security-auth", "sql-migrations", "error-handling", "os-native-apis", "performance", "testing-strategy", "domain-logic", "ai-delegation"];
 export type GapTag = (typeof STANDARD_GAP_TAGS)[number];
 export interface AnalyzedQaItem {
     project: string;

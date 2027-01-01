@@ -121,3 +121,20 @@ export function uninstallHook(repoRoot, hookType) {
     }
     return { action: "uninstalled", hookType, hookPath };
 }
+export function upgradeInstalledHooks(repoRoot, customRunner) {
+    const hooksDir = resolveHooksDir(repoRoot);
+    const results = [];
+    const hookTypes = ["pre-commit", "pre-push", "post-commit"];
+    for (const hookType of hookTypes) {
+        const hookPath = path.join(hooksDir, hookType);
+        if (!fs.existsSync(hookPath))
+            continue;
+        const existing = fs.readFileSync(hookPath, "utf8");
+        const match = BLOCK_REGEX.exec(existing);
+        if (!match)
+            continue;
+        const detectedMode = match[0].includes("--mode require") ? "require" : "warn";
+        results.push(installHook(repoRoot, hookType, customRunner, detectedMode));
+    }
+    return results;
+}

@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
-import { CONFIG_FILE_NAME, isAllowedRemoteUrl, parseConfigObject } from "./config.js";
+import { CONFIG_FILE_NAME, CURRENT_SCHEMA_VERSION, isAllowedRemoteUrl, parseConfigObject } from "./config.js";
+import { upgradeInstalledHooks, type HookResult } from "./hook.js";
 import {
   buildAgentsSnippet,
   buildCopilotInstructionsSnippet,
@@ -101,7 +102,10 @@ export async function initRepository(options: InitOptions): Promise<InitResult> 
   const runner = options.runner?.trim() || DEFAULT_CLI_RUNNER;
   const files: InitFileOutcome[] = [];
 
-  let configObj = getPresetConfig(preset);
+  let configObj: import("./types.js").ReceiptConfig = {
+    schemaVersion: CURRENT_SCHEMA_VERSION,
+    ...getPresetConfig(preset),
+  };
   let skillContent = buildDefaultSkillMd(runner);
   let remoteSkillFetched = false;
 
@@ -177,5 +181,74 @@ export async function initRepository(options: InitOptions): Promise<InitResult> 
     ...(options.fromUrl ? { fromUrl: options.fromUrl } : {}),
     ...(options.fromUrl ? { remoteSkillFetched } : {}),
     files,
+  };
+}
+
+export interface UpgradeResult {
+  repoPath: string;
+  configMigration: "migrated" | "up-to-date" | "not-found";
+  configChanges: string[];
+  files: InitFileOutcome[];
+  hooks: HookResult[];
+}
+
+export async function upgradeRepository(options: {
+  repoPath: string;
+  fromUrl?: string;
+  runner?: string;
+  allIdes?: boolean;
+}): Promise<UpgradeResult> {
+  const repoPath = path.resolve(options.repoPath);
+  const cfgPath = path.join(repoPath, CONFIG_FILE_NAME);
+  let configMigration: UpgradeResult["configMigration"] = "not-found";
+  const configChanges: string[] = [];
+
+  if (fs.existsSync(cfgPath)) {
+    const raw = JSON.parse(fs.readFileSync(cfgPath, "utf8")) as Record<string, unknown>;
+    const next: Record<string, unknown> = { ...raw };
+    let changed = false;
+
+    if (next.schemaVersion !== CURRENT_SCHEMA_VERSION) {
+      next.schemaVersion = CURRENT_SCHEMA_VERSION;
+      configChanges.push(`set schemaVersion=${CURRENT_SCHEMA_VERSION}`);
+      changed = true;
+    }
+
+    if (next.sync !== undefined) {
+      if (next.syncTargets === undefined && next.sync && typeof next.sync === "object" && !Array.isArray(next.sync)) {
+        next.syncTargets = { default: next.sync };
+        configChanges.push('migrated legacy "sync" -> "syncTargets.default"');
+      } else {
+        configChanges.push('removed deprecated "sync" key (syncTargets already present)');
+      }
+      delete next.sync;
+      changed = true;
+    }
+
+    if (changed) {
+      const ordered = { schemaVersion: CURRENT_SCHEMA_VERSION, ...next };
+      fs.writeFileSync(cfgPath, `${JSON.stringify(ordered, null, 2)}\n`, "utf8");
+      configMigration = "migrated";
+    } else {
+      configMigration = "up-to-date";
+    }
+  }
+
+  const skillResult = await initRepository({
+    repoPath,
+    fromUrl: options.fromUrl,
+    runner: options.runner,
+    allIdes: options.allIdes,
+    skillsOnly: true,
+  });
+
+  const hooks = upgradeInstalledHooks(repoPath, options.runner);
+
+  return {
+    repoPath,
+    configMigration,
+    configChanges,
+    files: skillResult.files,
+    hooks,
   };
 }
