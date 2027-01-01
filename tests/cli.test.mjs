@@ -198,8 +198,8 @@ test("installHook and uninstallHook preserve existing hook content", () => {
     assert.ok(afterInstall.includes("command -v vinisa"));
     assert.ok(afterInstall.includes("VINISA_SKIP_HOOK"));
     assert.ok(afterInstall.includes("npx.cmd --version >/dev/null 2>&1"));
-    assert.ok(afterInstall.includes("npx.cmd --yes vinisa check . --staged --mode warn"));
-    assert.ok(afterInstall.includes("npx --yes vinisa check . --staged --mode warn"));
+    assert.ok(afterInstall.includes("npx.cmd --yes vinisa-cli check . --staged --mode warn"));
+    assert.ok(afterInstall.includes("npx --yes vinisa-cli check . --staged --mode warn"));
     assert.ok(!afterInstall.includes("dist/cli.js"), "should not hardcode local cli.js path by default");
 
     const required = installHook(repo, "pre-commit", undefined, "require");
@@ -564,7 +564,7 @@ test("initRepository scaffolds multi-IDE files with presets and preserves existi
     const agentsMd = fs.readFileSync(path.join(dir, "AGENTS.md"), "utf8");
     assert.ok(agentsMd.includes("Always write tests."));
     assert.ok(agentsMd.includes("<!-- >>> vinisa >>> -->"));
-    assert.ok(agentsMd.includes("npx --yes vinisa scan ."));
+    assert.ok(agentsMd.includes("npx --yes vinisa-cli scan ."));
 
     // Custom --runner override (e.g. for published npm)
     await initRepository({ repoPath: dir, runner: "npx vinisa", skillsOnly: true });
@@ -1604,7 +1604,7 @@ test("save is local-only by default, --sync opts in, --version prints v0.5.0, an
     const verOut = execFileSync("node", [path.resolve("dist/cli.js"), "--version"], {
       encoding: "utf8",
     });
-    assert.equal(verOut.trim(), "vinisa v0.5.0");
+    assert.equal(verOut.trim(), "vinisa v0.5.0-beta.1");
 
     // 2. strict: true rejects unknown flag with exit code 2
     let unknownExit = 0;

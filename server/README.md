@@ -39,6 +39,6 @@ Teams that want a single searchable store for Vinisa sessions (without uploading
    ```
 5. Verify connectivity without writing a session:
    ```bash
-   npx vinisa test-adapter .
+   npx vinisa-cli test-adapter .
    ```
 6. `vinisa save` is **local-only by default**. Push pending sessions anytime with `vinisa sync .`, pass `--sync` on `save`, or install the optional `post-commit` hook.

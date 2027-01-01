@@ -8,9 +8,9 @@ alwaysApply: false
 When the user says `vinisa`, `/vinisa`, or any `vinisa <subcommand>`:
 
 1. **Help:** If asked for `vinisa help` or `/vinisa help`, list presets (`lite`, `standard`, `strict`), diff flags (`--staged`, `--last`, `--per-commit`), skill levels (`intern`, `junior`, `mid`, `senior`), and subcommands (`show`, `search`, `report`, `digest`, `analyze`, `sync`, `pr`, `test-adapter`, `doctor`, `check`, `hook`).
-2. **Direct subcommands:** For `search`, `report`, `digest`, `analyze`, `show`, `sync`, `pr`, `test-adapter`, `doctor`, `check`, or `hook`, execute `npx --yes vinisa <subcommand> ...` directly and return the result.
+2. **Direct subcommands:** For `search`, `report`, `digest`, `analyze`, `show`, `sync`, `pr`, `test-adapter`, `doctor`, `check`, or `hook`, execute `npx --yes vinisa-cli <subcommand> ...` directly and return the result.
 3. **Comprehension check (100% local):**
-   - Run `npx --yes vinisa scan .` (mapping `lite|standard|strict` to `--preset` and `intern|junior|mid|senior` to `--level`).
+   - Run `npx --yes vinisa-cli scan .` (mapping `lite|standard|strict` to `--preset` and `intern|junior|mid|senior` to `--level`).
    - If `mode === "per-commit"`, step through `pendingCommits` one by one and save each with `--commit <commitSha>`; otherwise stop if `skippedLowRisk` or `alreadyAnswered` is `true`.
    - Calibrate up to `policy.recommendedQuestions` questions to `policy.skillLevel` targeting `addedUnits` and `topFiles`. **STOP and wait for the developer's own answers.** Never auto-fill or suggest answers.
-   - Save exact answers **locally only** (zero network calls): `npx --yes vinisa save . --mode agent-skill --qa-file <tmp.json> --markdown` (pass `--staged` / `--commit <sha>` / `--level` to match scan; use `"needsReview": true` if unsure). Remind the user that `vinisa sync .` or `post-commit` handles external sync.
+   - Save exact answers **locally only** (zero network calls): `npx --yes vinisa-cli save . --mode agent-skill --qa-file <tmp.json> --markdown` (pass `--staged` / `--commit <sha>` / `--level` to match scan; use `"needsReview": true` if unsure). Remind the user that `vinisa sync .` or `post-commit` handles external sync.

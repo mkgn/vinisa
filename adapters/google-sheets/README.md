@@ -52,12 +52,12 @@ VINISA_SYNC_URL=https://script.google.com/macros/s/YOUR_DEPLOYMENT_ID/exec?apiKe
 
 First verify your URL and `API_KEY` without writing any rows:
 ```bash
-npx vinisa test-adapter .
+npx vinisa-cli test-adapter .
 ```
 When it prints `PASS: HTTP adapter connected and verified. Vinisa is ready for work.`, save locally and push:
 ```bash
-npx vinisa save . --last --qa-file answers.json
-npx vinisa sync .
+npx vinisa-cli save . --last --qa-file answers.json
+npx vinisa-cli sync .
 ```
 *(Or pass `--sync` on `save`, or install the optional `post-commit` hook so saved receipts sync automatically after each commit.)*
 

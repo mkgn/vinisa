@@ -1,7 +1,7 @@
 import type { PresetName, ReceiptConfig } from "./types.js";
 
 export const PRESET_NAMES = new Set<PresetName>(["lite", "standard", "strict"]);
-export const DEFAULT_CLI_RUNNER = "npx --yes vinisa";
+export const DEFAULT_CLI_RUNNER = "npx --yes vinisa-cli";
 
 export function getPresetConfig(preset: PresetName): ReceiptConfig {
   if (preset === "lite") {

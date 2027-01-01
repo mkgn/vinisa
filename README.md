@@ -2,6 +2,13 @@
   <img src="https://raw.githubusercontent.com/mkgn/vinisa/main/vinisa-logo.png" alt="Vinisa logo" width="120" />
 </p>
 
+<p align="center">
+  <a href="https://www.npmjs.com/package/vinisa-cli"><img src="https://img.shields.io/npm/v/vinisa-cli?label=npm&color=0d9488" alt="npm version" /></a>
+  <a href="https://github.com/mkgn/vinisa/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT License" /></a>
+  <img src="https://img.shields.io/badge/node-%3E%3D20-339933" alt="Node.js 20+" />
+  <img src="https://img.shields.io/badge/dependencies-0-brightgreen" alt="Zero runtime dependencies" />
+</p>
+
 # Vinisa (විනිස)
 
 > **Prove you read the diff before you ask for a review.**
@@ -22,7 +29,7 @@ You finish a feature in Cursor, Claude Code, or Copilot and type **`vinisa`**. V
   <img src="https://raw.githubusercontent.com/mkgn/vinisa/main/docs/assets/vinisa-chat-walkthrough.jpg" alt="Vinisa in-chat comprehension walkthrough" width="760" />
 </p>
 
-You answer in your own words — then `npx vinisa pr` posts this on your PR:
+You answer in your own words — then `npx vinisa-cli pr` posts this on your PR:
 
 ```markdown
 ### Author Walkthrough
@@ -41,20 +48,20 @@ You answer in your own words — then `npx vinisa pr` posts this on your PR:
 
 ```bash
 # 1. Zero-write preview on your last commit (creates no files)
-npx vinisa scan . --last
+npx vinisa-cli scan . --last
 
 # 2. Initialize .vinisa.json + IDE skills (Cursor, Antigravity, Agents; add --all for Copilot)
-npx vinisa init . --preset standard --all
+npx vinisa-cli init . --preset standard --all
 
 # 3. Open your AI chat and type:
 #    vinisa
 #    (answer in your own words — Vinisa never answers for you)
 
 # 4. Attach your walkthrough to the open GitHub PR (optional)
-npx vinisa pr .
+npx vinisa-cli pr .
 ```
 
-*(Prefer a global install? Run `npm install -g vinisa` and replace `npx vinisa` with `vinisa`.)*
+*(Prefer a global install? Run `npm install -g vinisa-cli` and replace `npx vinisa-cli` with `vinisa`.)*
 
 ---
 
@@ -117,16 +124,16 @@ Each repository needs a one-time `init` to create `.vinisa.json` and IDE agent f
 
 ```bash
 # Default repo setup (lite | standard | strict)
-npx vinisa init . --preset standard
+npx vinisa-cli init . --preset standard
 
 # Multi-IDE teams (adds .github/copilot-instructions.md for VS Code & Visual Studio Copilot)
-npx vinisa init . --preset standard --all
+npx vinisa-cli init . --preset standard --all
 
 # Pull manager-hosted .vinisa.json + custom SKILL.md
-npx vinisa init . --from https://raw.githubusercontent.com/my-org/vinisa-config/main --all
+npx vinisa-cli init . --from https://raw.githubusercontent.com/my-org/vinisa-config/main --all
 
 # Refresh skill/rule files later (leaves .vinisa.json untouched)
-npx vinisa update-skills .
+npx vinisa-cli update-skills .
 ```
 
 All generated files use `<!-- >>> vinisa >>> -->` markers so existing Copilot/agent instructions are preserved. Commit them so teammates get Vinisa automatically in whichever IDE they open, and add `[projectname].json` and `.env` to `.gitignore`.
@@ -142,7 +149,7 @@ All generated files use `<!-- >>> vinisa >>> -->` markers so existing Copilot/ag
   - `vinisa`, `vinisa lite`, `vinisa strict`, `vinisa --per-commit`, `vinisa --staged`, `vinisa --last`
   - `vinisa intern`, `vinisa junior`, `vinisa mid`, `vinisa senior` — calibrates question depth.
   - Any CLI subcommand directly in chat (e.g. `vinisa search "redis"`, `vinisa analyze --since 30d`, `vinisa test-adapter`).
-- **In Terminal:** Run `npx vinisa <command> [project-path]` (or `vinisa <command>` if installed globally).
+- **In Terminal:** Run `npx vinisa-cli <command> [project-path]` (or `vinisa <command>` if installed globally).
 
 ---
 
@@ -163,21 +170,21 @@ vinisa check [path] [--staged | --per-commit] [--mode warn|require]
 Optional, **non-interactive** checks (`pre-commit` / `pre-push`) and **auto-sync** (`post-commit`). Supports Git worktrees and `core.hooksPath` (e.g. Husky). Default mode is **`warn`**:
 ```bash
 # Warn on unverified staged changes without blocking commits (default --mode warn)
-npx vinisa hook install . --type pre-commit --mode warn
+npx vinisa-cli hook install . --type pre-commit --mode warn
 
 # Strictly block commits until a local receipt exists
-npx vinisa hook install . --type pre-commit --mode require
+npx vinisa-cli hook install . --type pre-commit --mode require
 
 # Auto-sync saved local receipts after commit (great for Copilot users)
-npx vinisa hook install . --type post-commit
+npx vinisa-cli hook install . --type post-commit
 
 # Instant 0ms env bypasses (without editing hooks)
 VINISA_SKIP_HOOK=1 git commit -m "hotfix"
 VINISA_SKIP_SYNC=1 git commit -m "offline commit"
 
 # Remove anytime
-npx vinisa hook uninstall . --type pre-commit
-npx vinisa hook uninstall . --type post-commit
+npx vinisa-cli hook uninstall . --type pre-commit
+npx vinisa-cli hook uninstall . --type post-commit
 ```
 
 ### Decision Recall, Reports, Digest & Skill-Gap Analysis (`search`, `report`, `digest`, `analyze`)
@@ -231,7 +238,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-      - run: npx --yes vinisa ci-check . --mode warn
+      - run: npx --yes vinisa-cli ci-check . --mode warn
 ```
 
 ---
@@ -294,7 +301,7 @@ All fields in `.vinisa.json` are optional:
 ## FAQ & Troubleshooting
 
 ### How do I add Vinisa to another repository?
-Run `npx vinisa init ./other-repo --preset standard --all` (adds Copilot instructions too), add a gitignored `.env` if syncing externally, and run `npx vinisa test-adapter ./other-repo`.
+Run `npx vinisa-cli init ./other-repo --preset standard --all` (adds Copilot instructions too), add a gitignored `.env` if syncing externally, and run `npx vinisa-cli test-adapter ./other-repo`.
 
 ### Do I need a separate Google Sheet for every project?
 No. Point `VINISA_SYNC_URL` in each repo's `.env` to the same Apps Script Web App URL. [Code.gs](https://github.com/mkgn/vinisa/blob/main/adapters/google-sheets/Code.gs) routes rows into a separate tab per `tabName` / `project`.
@@ -308,9 +315,9 @@ Only if you explicitly install a [Git hook](#git-hooks-hook) with `--mode requir
 <details>
 <summary><strong>Windows (`nvm4w`) & Visual Studio MinGit Troubleshooting</strong></summary>
 
-- **Visual Studio commit fails with `/bin/bash: .../npx: No such file or directory`:** Hooks installed before `v0.4.2` invoked the POSIX `npx` shim, which Visual Studio's bundled MinGit fails to run under `nvm4w`. Re-run `npx vinisa hook install . --type pre-commit --mode warn` (and `--type post-commit` if installed) to update the hook to probe `npx.cmd`.
-- **Broken global junction on `nvm4w`:** If an older global install left a broken junction pointing to a deleted cache folder, run `npm uninstall -g vinisa` first.
-- **Stale `_npx` cache:** Run `npx vinisa --version` or `npx vinisa doctor`. If `doctor` prints a `_npx` cache warning, delete the old folder under `%LOCALAPPDATA%\npm-cache\_npx` (Windows) or `~/.npm/_npx` (macOS/Linux).
+- **Visual Studio commit fails with `/bin/bash: .../npx: No such file or directory`:** Hooks installed before `v0.4.2` invoked the POSIX `npx` shim, which Visual Studio's bundled MinGit fails to run under `nvm4w`. Re-run `npx vinisa-cli hook install . --type pre-commit --mode warn` (and `--type post-commit` if installed) to update the hook to probe `npx.cmd`.
+- **Broken global junction on `nvm4w`:** If an older global install left a broken junction pointing to a deleted cache folder, run `npm uninstall -g vinisa-cli` first.
+- **Stale `_npx` cache:** Run `npx vinisa-cli --version` or `npx vinisa-cli doctor`. If `doctor` prints a `_npx` cache warning, delete the old folder under `%LOCALAPPDATA%\npm-cache\_npx` (Windows) or `~/.npm/_npx` (macOS/Linux).
 </details>
 
 ## License

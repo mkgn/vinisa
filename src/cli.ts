@@ -1209,7 +1209,7 @@ async function main(): Promise<void> {
       ...(runningFromNpxCache
         ? {
             cacheWarning:
-              "Running from _npx cache. Run npx --yes vinisa@latest or clear stale _npx entries if flags look outdated.",
+              "Running from _npx cache. Run npx --yes vinisa-cli@latest or clear stale _npx entries if flags look outdated.",
           }
         : {}),
     };

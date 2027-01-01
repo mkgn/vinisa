@@ -31,14 +31,14 @@ If the user types `vinisa help` or `/vinisa help`, print this concise cheat shee
 ## Chat Subcommand Routing
 
 When the user types a subcommand in chat (with or without `/`, e.g. `/vinisa search "redis"` or `vinisa test-adapter`):
-- Run `npx --yes vinisa <subcommand> [args]` directly in the repo and present the output cleanly in chat.
-- For `vinisa search <query>`, run `npx --yes vinisa search "<query>" --json` and synthesize a concise answer citing exact `commitSha`, `file`, and `symbol`.
+- Run `npx --yes vinisa-cli <subcommand> [args]` directly in the repo and present the output cleanly in chat.
+- For `vinisa search <query>`, run `npx --yes vinisa-cli search "<query>" --json` and synthesize a concise answer citing exact `commitSha`, `file`, and `symbol`.
 
 ## Comprehension Check Workflow (100% Local)
 
 1. **Scan the repo** (map `lite|standard|strict` -> `--preset <name>`; map `intern|junior|mid|senior` -> `--level <level>`):
    ```bash
-   npx --yes vinisa scan .
+   npx --yes vinisa-cli scan .
    ```
    Optional flags: `--staged`, `--last`, `--commit <sha>`, `--per-commit`, `--preset <name>`, `--level <skill>`, `--force`.
 
@@ -65,6 +65,6 @@ When the user types a subcommand in chat (with or without `/`, e.g. `/vinisa sea
    - Include optional `file`, `lines`, and `symbol` on each Q&A entry when targeting a specific unit, and pass `--level <policy.skillLevel>` if `policy.skillLevel` is set.
    - Run (local write only — never add `--sync` inside chat unless the user asks):
      ```bash
-     npx --yes vinisa save . --mode agent-skill --qa-file <tmp-qa.json> --markdown
+     npx --yes vinisa-cli save . --mode agent-skill --qa-file <tmp-qa.json> --markdown
      ```
    - After saving, remind the user they can push synced targets anytime with `vinisa sync .` (or automatically via an optional `post-commit` hook).

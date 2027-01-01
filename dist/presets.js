@@ -1,5 +1,5 @@
 export const PRESET_NAMES = new Set(["lite", "standard", "strict"]);
-export const DEFAULT_CLI_RUNNER = "npx --yes vinisa";
+export const DEFAULT_CLI_RUNNER = "npx --yes vinisa-cli";
 export function getPresetConfig(preset) {
     if (preset === "lite") {
         return {
