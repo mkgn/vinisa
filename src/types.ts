@@ -25,6 +25,16 @@ export type SyncPayloadFormat = "nested" | "flat";
 
 export type QuestionMode = "fixed" | "adaptive";
 
+export type QuestionTier = "small" | "medium" | "heavy";
+
+export type FileStatus = "A" | "M" | "D" | "R";
+
+export interface QuestionPlan {
+  architecture: number;
+  riskDeepDive: number;
+  spotCheck: number;
+}
+
 export type PresetName = "lite" | "standard" | "strict";
 
 export type ScopeMode = "branch" | "per-commit";
@@ -36,6 +46,14 @@ export interface AdaptiveQuestionsConfig {
   perNewUnits: number;
   perHighRiskFile: number;
   min: number;
+  perNewFiles?: number;
+  perModifiedFiles?: number;
+  churnTiers?: number[];
+  layerSpreadMax?: number;
+  softMax?: number;
+  hardMax?: number;
+  megaCommitFiles?: number;
+  megaCommitChurn?: number;
 }
 
 export interface SyncConfig {
@@ -92,6 +110,8 @@ export interface FileRisk {
   level: RiskLevel;
   reasons: string[];
   ignored: boolean;
+  status?: FileStatus;
+  layer?: string;
 }
 
 export type ConfigSource = "default" | ".vinisa.json" | "remote+local" | "remote-cached" | "preset";
@@ -143,8 +163,11 @@ export interface ScanResult {
     scopeMode: ScopeMode;
     skillLevel?: SkillLevel;
     questionMode: QuestionMode;
+    tier?: QuestionTier;
     recommendedQuestions: number;
     maxQuestions: number;
+    questionPlan?: QuestionPlan;
+    isMegaCommit?: boolean;
     questionBreakdown: string;
     skipAllowed: boolean;
     minChurnToTrigger: number;

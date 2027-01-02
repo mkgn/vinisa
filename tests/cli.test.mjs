@@ -2029,3 +2029,80 @@ test("vinisa link writes mocked remote extends config and vinisa sync --since fi
     fs.rmSync(repo, { recursive: true, force: true });
   }
 });
+
+test("dynamic question budget expands softMax -> hardMax on 30 .cs + 10 .razor heavy commit and discounts generated noise", () => {
+  const cfg = {
+    ...DEFAULT_CONFIG,
+    questionMode: "adaptive",
+    maxQuestions: 8,
+    adaptiveQuestions: {
+      base: 2,
+      perNewUnits: 4,
+      perNewFiles: 3,
+      perModifiedFiles: 8,
+      perHighRiskFile: 1,
+      churnTiers: [200, 600, 1500],
+      layerSpreadMax: 3,
+      min: 1,
+      softMax: 8,
+      hardMax: 14,
+      megaCommitFiles: 15,
+      megaCommitChurn: 800,
+    },
+  };
+
+  // Heavy commit: 30 .cs + 10 .razor (12 new, 28 modified, 1100 LOC, 4 layers, 16 units, 2 high-risk)
+  const heavy = computeQuestionBudget(cfg, {
+    newFiles: 12,
+    modifiedFiles: 28,
+    totalAddedUnits: 16,
+    effectiveAdditions: 1100,
+    layerCount: 4,
+    highRiskFileCount: 2,
+  });
+  assert.equal(heavy.isMegaCommit, true);
+  assert.equal(heavy.activeCap, 14);
+  assert.equal(heavy.recommendedQuestions, 14);
+  assert.equal(heavy.tier, "heavy");
+  assert.equal(
+    heavy.questionPlan.architecture + heavy.questionPlan.riskDeepDive + heavy.questionPlan.spotCheck,
+    14
+  );
+  assert.ok(heavy.questionBreakdown.includes("expanded cap 8->14"));
+
+  // Small commit stays small and within softMax
+  const small = computeQuestionBudget(cfg, {
+    newFiles: 1,
+    modifiedFiles: 1,
+    totalAddedUnits: 2,
+    effectiveAdditions: 40,
+    layerCount: 1,
+    highRiskFileCount: 0,
+  });
+  assert.equal(small.isMegaCommit, false);
+  assert.equal(small.activeCap, 8);
+  assert.equal(small.tier, "small");
+  assert.equal(small.recommendedQuestions, 2);
+
+  // Generated files (*.Designer.cs, *.g.cs) should not trigger mega-commit expansion during scan
+  const repo = initTempGitRepo("vinisa-noise-");
+  try {
+    fs.writeFileSync(path.join(repo, "README.md"), "# app\n", "utf8");
+    execFileSync("git", ["-C", repo, "add", "README.md"]);
+    execFileSync("git", ["-C", repo, "commit", "-q", "-m", "init"]);
+
+    const bigGenerated = Array.from({ length: 900 }, (_, i) => `// line ${i}`).join("\n") + "\n";
+    fs.writeFileSync(path.join(repo, "MainForm.Designer.cs"), bigGenerated, "utf8");
+    fs.writeFileSync(path.join(repo, "Generated.g.cs"), bigGenerated, "utf8");
+    fs.writeFileSync(path.join(repo, "OrderService.cs"), "public class OrderService { public void Run() {} }\n", "utf8");
+    execFileSync("git", ["-C", repo, "add", "-A"]);
+
+    const scanRes = scanRepository({ repoPath: repo, staged: true });
+    assert.equal(Boolean(scanRes.policy.isMegaCommit), false);
+    assert.equal(scanRes.changedFiles.find((f) => f.path === "OrderService.cs")?.status, "A");
+    assert.ok(scanRes.policy.questionPlan);
+    assert.equal(scanRes.policy.tier, "small");
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});

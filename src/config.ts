@@ -8,6 +8,8 @@ import type {
   ConfigSource,
   PresetName,
   QuestionMode,
+  QuestionPlan,
+  QuestionTier,
   ReceiptConfig,
   RemoteSkillOverride,
   ScopeMode,
@@ -117,17 +119,49 @@ function parseSyncTargets(raw: unknown): Record<string, SyncConfig> | undefined 
   return Object.keys(targets).length > 0 ? targets : undefined;
 }
 
+function parseChurnTiers(raw: unknown, fallback?: number[]): number[] | undefined {
+  if (!Array.isArray(raw)) return fallback ? [...fallback] : undefined;
+  const nums = raw
+    .filter((v): v is number => typeof v === "number" && Number.isFinite(v) && v > 0)
+    .map((v) => Math.round(v))
+    .sort((a, b) => a - b);
+  return nums.length > 0 ? nums : fallback ? [...fallback] : undefined;
+}
+
 function parseAdaptiveConfig(
   raw: unknown,
   fallback: AdaptiveQuestionsConfig = DEFAULT_ADAPTIVE_QUESTIONS
 ): AdaptiveQuestionsConfig {
   if (!raw || typeof raw !== "object") return { ...fallback };
   const obj = raw as Record<string, unknown>;
+  const churnTiers = parseChurnTiers(obj.churnTiers, fallback.churnTiers);
   return {
     base: clampInt(obj.base, fallback.base, 1, 20),
     perNewUnits: clampInt(obj.perNewUnits, fallback.perNewUnits, 1, 50),
     perHighRiskFile: clampInt(obj.perHighRiskFile, fallback.perHighRiskFile, 0, 10),
     min: clampInt(obj.min, fallback.min, 1, 20),
+    ...(obj.perNewFiles !== undefined || fallback.perNewFiles !== undefined
+      ? { perNewFiles: clampInt(obj.perNewFiles, fallback.perNewFiles ?? 3, 1, 50) }
+      : {}),
+    ...(obj.perModifiedFiles !== undefined || fallback.perModifiedFiles !== undefined
+      ? { perModifiedFiles: clampInt(obj.perModifiedFiles, fallback.perModifiedFiles ?? 8, 1, 100) }
+      : {}),
+    ...(churnTiers ? { churnTiers } : {}),
+    ...(obj.layerSpreadMax !== undefined || fallback.layerSpreadMax !== undefined
+      ? { layerSpreadMax: clampInt(obj.layerSpreadMax, fallback.layerSpreadMax ?? 3, 0, 10) }
+      : {}),
+    ...(obj.softMax !== undefined || fallback.softMax !== undefined
+      ? { softMax: clampInt(obj.softMax, fallback.softMax ?? 8, 1, 30) }
+      : {}),
+    ...(obj.hardMax !== undefined || fallback.hardMax !== undefined
+      ? { hardMax: clampInt(obj.hardMax, fallback.hardMax ?? 14, 1, 30) }
+      : {}),
+    ...(obj.megaCommitFiles !== undefined || fallback.megaCommitFiles !== undefined
+      ? { megaCommitFiles: clampInt(obj.megaCommitFiles, fallback.megaCommitFiles ?? 15, 2, 200) }
+      : {}),
+    ...(obj.megaCommitChurn !== undefined || fallback.megaCommitChurn !== undefined
+      ? { megaCommitChurn: clampInt(obj.megaCommitChurn, fallback.megaCommitChurn ?? 800, 50, 20000) }
+      : {}),
   };
 }
 
@@ -224,32 +258,130 @@ export function parseConfigObject(
   };
 }
 
+export interface QuestionBudgetMetrics {
+  totalAddedUnits: number;
+  highRiskFileCount: number;
+  newFiles?: number;
+  modifiedFiles?: number;
+  effectiveAdditions?: number;
+  layerCount?: number;
+}
+
+export interface QuestionBudgetResult {
+  recommendedQuestions: number;
+  activeCap: number;
+  tier: QuestionTier;
+  questionPlan: QuestionPlan;
+  isMegaCommit: boolean;
+  questionBreakdown: string;
+}
+
+function buildQuestionPlan(tier: QuestionTier, count: number): QuestionPlan {
+  if (tier === "small" || count <= 2) {
+    return { architecture: 0, riskDeepDive: count, spotCheck: 0 };
+  }
+  if (tier === "medium") {
+    const architecture = Math.max(1, Math.round(count * 0.3));
+    return {
+      architecture,
+      riskDeepDive: Math.max(1, count - architecture),
+      spotCheck: 0,
+    };
+  }
+  const architecture = Math.max(1, Math.round(count * 0.25));
+  const spotCheck = Math.max(1, Math.round(count * 0.3));
+  const riskDeepDive = Math.max(1, count - architecture - spotCheck);
+  return { architecture, riskDeepDive, spotCheck };
+}
+
 export function computeQuestionBudget(
   config: ReceiptConfig,
-  totalAddedUnits: number,
-  highRiskFileCount: number
-): { recommendedQuestions: number; questionBreakdown: string } {
+  totalAddedUnitsOrMetrics: number | QuestionBudgetMetrics,
+  highRiskFileCountArg = 0
+): QuestionBudgetResult {
   if (config.questionMode === "fixed") {
+    const count = config.maxQuestions;
+    const tier: QuestionTier = count <= 4 ? "small" : count <= 8 ? "medium" : "heavy";
     return {
-      recommendedQuestions: config.maxQuestions,
-      questionBreakdown: `fixed max ${config.maxQuestions}`,
+      recommendedQuestions: count,
+      activeCap: count,
+      tier,
+      questionPlan: buildQuestionPlan(tier, count),
+      isMegaCommit: false,
+      questionBreakdown: `fixed max ${count}`,
     };
   }
 
+  const metrics: QuestionBudgetMetrics =
+    typeof totalAddedUnitsOrMetrics === "number"
+      ? {
+          totalAddedUnits: totalAddedUnitsOrMetrics,
+          highRiskFileCount: highRiskFileCountArg,
+        }
+      : totalAddedUnitsOrMetrics;
+
+  const hasExtendedMetrics = typeof totalAddedUnitsOrMetrics !== "number";
   const a = config.adaptiveQuestions;
-  const fromUnits = Math.floor(Math.max(0, totalAddedUnits) / a.perNewUnits);
-  const extraHighRiskFiles = Math.max(0, highRiskFileCount - 1);
+
+  const newFiles = Math.max(0, metrics.newFiles ?? 0);
+  const modifiedFiles = Math.max(0, metrics.modifiedFiles ?? 0);
+  const effectiveFiles = newFiles + modifiedFiles;
+  const effectiveAdditions = Math.max(0, metrics.effectiveAdditions ?? 0);
+  const layerCount = Math.max(0, metrics.layerCount ?? 0);
+
+  const perNewFiles = a.perNewFiles ?? 3;
+  const perModifiedFiles = a.perModifiedFiles ?? 8;
+  const churnTiers = a.churnTiers ?? [200, 600, 1500];
+  const layerSpreadMax = a.layerSpreadMax ?? 3;
+  const softMax = a.softMax ?? config.maxQuestions;
+  const hardMax = a.hardMax ?? (hasExtendedMetrics ? Math.max(softMax, 14) : softMax);
+  const megaCommitFiles = a.megaCommitFiles ?? 15;
+  const megaCommitChurn = a.megaCommitChurn ?? 800;
+
+  const fromUnits = Math.floor(Math.max(0, metrics.totalAddedUnits) / a.perNewUnits);
+  const fromNewFiles = hasExtendedMetrics ? Math.floor(newFiles / perNewFiles) : 0;
+  const fromModifiedFiles = hasExtendedMetrics ? Math.floor(modifiedFiles / perModifiedFiles) : 0;
+  const fromChurn = hasExtendedMetrics
+    ? churnTiers.filter((threshold) => effectiveAdditions > threshold).length
+    : 0;
+  const fromLayers = hasExtendedMetrics
+    ? Math.min(layerSpreadMax, Math.max(0, layerCount - 1))
+    : 0;
+  const extraHighRiskFiles = Math.max(0, metrics.highRiskFileCount - 1);
   const fromRisk = extraHighRiskFiles * a.perHighRiskFile;
-  const raw = a.base + fromUnits + fromRisk;
-  const recommendedQuestions = Math.min(config.maxQuestions, Math.max(a.min, raw));
+
+  const isMegaCommit =
+    hasExtendedMetrics &&
+    (effectiveFiles >= megaCommitFiles || effectiveAdditions >= megaCommitChurn);
+  const activeCap = isMegaCommit ? Math.max(softMax, hardMax) : softMax;
+
+  const raw = a.base + fromUnits + fromNewFiles + fromModifiedFiles + fromChurn + fromLayers + fromRisk;
+  const recommendedQuestions = Math.min(activeCap, Math.max(a.min, raw));
+
+  const tier: QuestionTier = isMegaCommit || recommendedQuestions >= 9
+    ? "heavy"
+    : recommendedQuestions <= 4 && (!hasExtendedMetrics || effectiveFiles <= 4)
+      ? "small"
+      : "medium";
 
   const parts = [`base ${a.base}`];
-  if (fromUnits > 0) parts.push(`+${fromUnits} (${totalAddedUnits} added units)`);
-  if (fromRisk > 0) parts.push(`+${fromRisk} (${highRiskFileCount} high-risk files)`);
-  if (raw > config.maxQuestions) parts.push(`capped at max ${config.maxQuestions}`);
+  if (fromNewFiles > 0) parts.push(`+${fromNewFiles} (${newFiles} new files)`);
+  if (fromModifiedFiles > 0) parts.push(`+${fromModifiedFiles} (${modifiedFiles} modified files)`);
+  if (fromUnits > 0) parts.push(`+${fromUnits} (${metrics.totalAddedUnits} added units)`);
+  if (fromChurn > 0) parts.push(`+${fromChurn} (${effectiveAdditions} LOC)`);
+  if (fromLayers > 0) parts.push(`+${fromLayers} (${layerCount} layers)`);
+  if (fromRisk > 0) parts.push(`+${fromRisk} (${metrics.highRiskFileCount} high-risk files)`);
+  if (isMegaCommit && activeCap > softMax) {
+    parts.push(`expanded cap ${softMax}->${activeCap} (heavy commit)`);
+  }
+  if (raw > activeCap) parts.push(`capped at max ${activeCap}`);
 
   return {
     recommendedQuestions,
+    activeCap,
+    tier,
+    questionPlan: buildQuestionPlan(tier, recommendedQuestions),
+    isMegaCommit,
     questionBreakdown: parts.join(" "),
   };
 }

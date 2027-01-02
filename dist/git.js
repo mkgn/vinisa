@@ -6,6 +6,53 @@ import { redactSecrets } from "./redact.js";
 import { computeOverallRisk, scoreFileRisk } from "./risk.js";
 import { findSessionByDiffHash } from "./storage.js";
 import { extractAddedUnits } from "./units.js";
+const GENERATED_FILE_PATTERNS = [
+    /\.designer\.cs$/i,
+    /\.g\.cs$/i,
+    /\.g\.i\.cs$/i,
+    /modelsnapshot\.cs$/i,
+    /\.generated\.[a-z0-9]+$/i,
+    /\.min\.(js|css)$/i,
+    /(^|\/)(package-lock\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?|cargo\.lock)$/i,
+];
+function isGeneratedNoiseFile(filePath) {
+    const norm = filePath.replace(/\\/g, "/");
+    return GENERATED_FILE_PATTERNS.some((re) => re.test(norm));
+}
+function classifyFileLayer(filePath) {
+    const norm = filePath.replace(/\\/g, "/").toLowerCase();
+    if (/(^|\/)(migrations|db|database|data|sql)(\/|$)|\.(sql|prisma)$/i.test(norm))
+        return "data";
+    if (/(^|\/)(program|startup)\.cs$|\.(json|ya?ml|toml|config|csproj|sln)$/i.test(norm))
+        return "config";
+    if (/\.(razor|xaml|cshtml|tsx|jsx|vue|svelte|html|css|scss)$/i.test(norm))
+        return "ui";
+    const topDir = norm.includes("/") ? norm.split("/")[0] : "";
+    if (topDir && !["src", "app", "lib"].includes(topDir))
+        return topDir;
+    if (/(services?|handlers?|controllers?|endpoints?)/i.test(norm))
+        return "service";
+    if (/(models?|entities?|dtos?|domain|core)/i.test(norm))
+        return "domain";
+    const ext = norm.includes(".") ? norm.slice(norm.lastIndexOf(".") + 1) : "misc";
+    return `code:${ext}`;
+}
+function parseNameStatus(raw) {
+    const map = new Map();
+    for (const line of raw.split(/\r?\n/)) {
+        if (!line.trim())
+            continue;
+        const cols = line.split("\t");
+        if (cols.length < 2)
+            continue;
+        const code = cols[0].trim().charAt(0).toUpperCase();
+        const targetPath = (cols.length >= 3 ? cols[2] : cols[1]).trim().replace(/\\/g, "/");
+        if (code === "A" || code === "M" || code === "D" || code === "R") {
+            map.set(targetPath, code);
+        }
+    }
+    return map;
+}
 function runGit(repoPath, args) {
     return execFileSync("git", ["-C", repoPath, ...args], {
         encoding: "utf8",
@@ -176,14 +223,24 @@ export function scanRepository(options) {
     }
     const rawNumstat = tryGit(repoPath, numstatArgs) ?? "";
     const rawDiff = tryGit(repoPath, diffArgs) ?? "";
+    const nameStatusArgs = numstatArgs.map((arg) => (arg === "--numstat" ? "--name-status" : arg));
+    const rawNameStatus = tryGit(repoPath, nameStatusArgs) ?? "";
+    const statusMap = parseNameStatus(rawNameStatus);
     const fileDiffMap = splitDiffByFile(rawDiff);
     const statEntries = parseNumstat(rawNumstat);
     const changedFiles = statEntries.map((entry) => {
+        const normPath = entry.path.replace(/\\/g, "/");
         const fileDiff = fileDiffMap.get(entry.path) ?? "";
-        return scoreFileRisk(entry.path, entry.additions, entry.deletions, fileDiff, {
+        const scored = scoreFileRisk(entry.path, entry.additions, entry.deletions, fileDiff, {
             highRiskPaths: cfg.highRiskPaths,
             ignorePaths: cfg.ignorePaths,
         });
+        const status = statusMap.get(normPath);
+        return {
+            ...scored,
+            ...(status ? { status } : {}),
+            layer: classifyFileLayer(normPath),
+        };
     });
     changedFiles.sort((a, b) => b.score - a.score || b.additions + b.deletions - (a.additions + a.deletions));
     const activeFiles = changedFiles.filter((f) => !f.ignored);
@@ -196,7 +253,7 @@ export function scanRepository(options) {
     const truncatedChangedFiles = totalChangedFiles > maxChangedFiles;
     const riskLevel = computeOverallRisk(changedFiles);
     const totalChurn = totalAdditions + totalDeletions;
-    const warning = totalChurn > 5000
+    const largeDiffWarning = totalChurn > 5000
         ? `Large diff detected (${totalAdditions} additions / ${totalDeletions} deletions across ${totalChangedFiles} files). Re-run with --last or --staged for sharper questions and lower token usage.`
         : undefined;
     const combinedTopDiff = topFiles
@@ -233,8 +290,24 @@ export function scanRepository(options) {
         skippedLowRisk = true;
         skipReason = `Low-risk change under ${cfg.minChurnToTrigger} lines.`;
     }
-    const highRiskFileCount = activeFiles.filter((f) => f.level === "high").length;
-    const budget = computeQuestionBudget(cfg, totalAddedUnits, highRiskFileCount);
+    const effectiveFiles = activeFiles.filter((f) => !isGeneratedNoiseFile(f.path));
+    const newFiles = effectiveFiles.filter((f) => f.status === "A").length;
+    const modifiedFiles = effectiveFiles.filter((f) => f.status !== "A" && f.status !== "D").length;
+    const effectiveAdditions = effectiveFiles.reduce((sum, f) => sum + f.additions, 0);
+    const layerCount = new Set(effectiveFiles.map((f) => f.layer).filter(Boolean)).size;
+    const highRiskFileCount = effectiveFiles.filter((f) => f.level === "high").length;
+    const budget = computeQuestionBudget(cfg, {
+        totalAddedUnits,
+        highRiskFileCount,
+        newFiles,
+        modifiedFiles,
+        effectiveAdditions,
+        layerCount,
+    });
+    const warning = largeDiffWarning ??
+        (budget.isMegaCommit
+            ? `Heavy commit (${effectiveFiles.length} effective files / ${effectiveAdditions} additions). Budget expanded to ${budget.recommendedQuestions} (${budget.tier} tier) — consider smaller commits or --per-commit for faster checks.`
+            : undefined);
     const effectiveSkillLevel = resolveEffectiveSkillLevel(cfg, options.skillLevelOverride);
     return {
         project,
@@ -273,8 +346,11 @@ export function scanRepository(options) {
             scopeMode: cfg.scopeMode,
             ...(effectiveSkillLevel ? { skillLevel: effectiveSkillLevel } : {}),
             questionMode: cfg.questionMode,
+            tier: budget.tier,
             recommendedQuestions: budget.recommendedQuestions,
-            maxQuestions: cfg.maxQuestions,
+            maxQuestions: budget.activeCap,
+            questionPlan: budget.questionPlan,
+            ...(budget.isMegaCommit ? { isMegaCommit: true } : {}),
             questionBreakdown: budget.questionBreakdown,
             skipAllowed: cfg.skipAllowed,
             minChurnToTrigger: cfg.minChurnToTrigger,
@@ -378,8 +454,11 @@ export function scanRepositoryPerCommit(options) {
             scopeMode: "per-commit",
             ...(effectiveSkillLevel ? { skillLevel: effectiveSkillLevel } : {}),
             questionMode: cfg.questionMode,
+            tier: budget.tier,
             recommendedQuestions: budget.recommendedQuestions,
-            maxQuestions: cfg.maxQuestions,
+            maxQuestions: budget.activeCap,
+            questionPlan: budget.questionPlan,
+            ...(budget.isMegaCommit ? { isMegaCommit: true } : {}),
             questionBreakdown: budget.questionBreakdown,
             skipAllowed: cfg.skipAllowed,
             minChurnToTrigger: cfg.minChurnToTrigger,
