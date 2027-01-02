@@ -161,16 +161,20 @@ function parseQaPairs(raw, skipAllowed, redactTerms = [], force = false) {
         const answer = typeof item.answer === "string" ? item.answer.trim() : "";
         const skipped = item.skipped === true;
         const needsReview = item.needsReview === true;
+        const disputed = item.disputed === true;
+        const disputeReason = typeof item.disputeReason === "string" && item.disputeReason.trim()
+            ? item.disputeReason.trim()
+            : undefined;
         if (!question) {
             throw new Error(`Q&A item at index ${i} is missing a non-empty "question".`);
         }
         if (skipped && !skipAllowed) {
             throw new Error(`Skipping questions is disabled by .vinisa.json policy ("skipAllowed": false). Answer item ${i} or pass --force.`);
         }
-        if (!skipped && !answer) {
+        if (!skipped && !disputed && !answer) {
             throw new Error(`Q&A item at index ${i} has an empty "answer". Provide the human's answer or set "skipped": true.`);
         }
-        const quality = evaluateAnswerQuality({ answer, skipped, needsReview }, force);
+        const quality = evaluateAnswerQuality({ answer, skipped, needsReview, disputed }, force);
         if (quality.error) {
             throw new Error(`Q&A item ${i}: ${quality.error}`);
         }
@@ -190,6 +194,8 @@ function parseQaPairs(raw, skipAllowed, redactTerms = [], force = false) {
             wordCount: quality.wordCount,
             ...(skipped ? { skipped: true } : {}),
             ...(needsReview ? { needsReview: true } : {}),
+            ...(disputed ? { disputed: true } : {}),
+            ...(disputeReason ? { disputeReason: redactSecrets(disputeReason, redactTerms).text } : {}),
             ...(symbol ? { symbol } : {}),
             ...(file ? { file } : {}),
             ...(lines ? { lines } : {}),

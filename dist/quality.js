@@ -37,7 +37,7 @@ export function evaluateAnswerQuality(pair, force = false) {
     }
     const trimmed = pair.answer.trim();
     const wordCount = countWords(trimmed);
-    if (pair.needsReview) {
+    if (pair.needsReview || pair.disputed) {
         return { wordCount };
     }
     const normalized = trimmed.toLowerCase().replace(/[.!?]+$/g, "").trim();

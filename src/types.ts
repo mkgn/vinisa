@@ -204,6 +204,8 @@ export interface QaPair {
   answer: string;
   skipped?: boolean;
   needsReview?: boolean;
+  disputed?: boolean;
+  disputeReason?: string;
   wordCount?: number;
   symbol?: string;
   file?: string;

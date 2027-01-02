@@ -42,7 +42,7 @@ export function countWords(text: string): number {
 }
 
 export function evaluateAnswerQuality(
-  pair: Pick<QaPair, "answer" | "skipped" | "needsReview">,
+  pair: Pick<QaPair, "answer" | "skipped" | "needsReview" | "disputed">,
   force = false
 ): QualityCheckResult {
   if (pair.skipped) {
@@ -52,7 +52,7 @@ export function evaluateAnswerQuality(
   const trimmed = pair.answer.trim();
   const wordCount = countWords(trimmed);
 
-  if (pair.needsReview) {
+  if (pair.needsReview || pair.disputed) {
     return { wordCount };
   }
 

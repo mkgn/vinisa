@@ -5,4 +5,4 @@ export interface QualityCheckResult {
     warning?: string;
 }
 export declare function countWords(text: string): number;
-export declare function evaluateAnswerQuality(pair: Pick<QaPair, "answer" | "skipped" | "needsReview">, force?: boolean): QualityCheckResult;
+export declare function evaluateAnswerQuality(pair: Pick<QaPair, "answer" | "skipped" | "needsReview" | "disputed">, force?: boolean): QualityCheckResult;
