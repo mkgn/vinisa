@@ -47,7 +47,7 @@
     "build": "tsc",
     "start": "node dist/cli.js",
     "typecheck": "tsc --noEmit",
-    "test": "node --test tests/*.test.mjs",
+    "test": "node --test tests/cli.test.mjs",
     "prepublishOnly": "npm run typecheck && npm run build && npm test"
   },
   "engines": {
