@@ -254,6 +254,11 @@ export function parseConfigObject(
     redactTerms: parsed.redactTerms !== undefined ? toStringArray(parsed.redactTerms) : [...baseConfig.redactTerms],
     allowedSyncRepos: parsed.allowedSyncRepos !== undefined ? toStringArray(parsed.allowedSyncRepos) : [...baseConfig.allowedSyncRepos],
     skipAllowed: typeof parsed.skipAllowed === "boolean" ? parsed.skipAllowed : baseConfig.skipAllowed,
+    ...(parsed.stacks !== undefined
+      ? { stacks: toStringArray(parsed.stacks) }
+      : baseConfig.stacks
+        ? { stacks: [...baseConfig.stacks] }
+        : {}),
     ...(mergedTargets && Object.keys(mergedTargets).length > 0 ? { syncTargets: mergedTargets } : {}),
   };
 }

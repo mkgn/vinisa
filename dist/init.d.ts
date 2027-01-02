@@ -8,6 +8,8 @@ export interface InitOptions {
     allIdes?: boolean;
     force?: boolean;
     skillsOnly?: boolean;
+    stacks?: string[];
+    inlineStacks?: boolean;
 }
 export interface InitFileOutcome {
     file: string;
@@ -33,4 +35,6 @@ export declare function upgradeRepository(options: {
     fromUrl?: string;
     runner?: string;
     allIdes?: boolean;
+    stacks?: string[];
+    inlineStacks?: boolean;
 }): Promise<UpgradeResult>;

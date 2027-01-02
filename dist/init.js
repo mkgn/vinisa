@@ -3,6 +3,7 @@ import path from "node:path";
 import { CONFIG_FILE_NAME, CURRENT_SCHEMA_VERSION, isAllowedRemoteUrl, parseConfigObject } from "./config.js";
 import { upgradeInstalledHooks } from "./hook.js";
 import { buildAgentsSnippet, buildCopilotInstructionsSnippet, buildCursorRuleMdc, buildDefaultSkillMd, DEFAULT_CLI_RUNNER, getPresetConfig, } from "./presets.js";
+import { detectRepoStacks, injectInlineStackBlocks, installStackPacks, } from "./stacks.js";
 const MD_MARKER_START = "<!-- >>> vinisa >>> -->";
 const MD_MARKER_END = "<!-- <<< vinisa <<< -->";
 const MD_BLOCK_REGEX = new RegExp(`${MD_MARKER_START}[\\s\\S]*?${MD_MARKER_END}\\r?\\n?`, "m");
@@ -97,12 +98,26 @@ export async function initRepository(options) {
         const cfgStatus = writeDirectFile(cfgPath, `${JSON.stringify(configObj, null, 2)}\n`, Boolean(options.force || options.fromUrl));
         files.push({ file: CONFIG_FILE_NAME, status: cfgStatus });
     }
+    // Determine target stacks (explicit --stacks > auto-detect)
+    const resolvedStacks = options.stacks && options.stacks.length > 0
+        ? options.stacks.includes("auto")
+            ? detectRepoStacks(repoPath)
+            : options.stacks
+        : detectRepoStacks(repoPath);
+    if (options.inlineStacks && resolvedStacks.length > 0) {
+        skillContent = injectInlineStackBlocks(skillContent, resolvedStacks);
+    }
     // 2. Universal Agent Skill (.agents/skills/vinisa/SKILL.md)
     const universalSkillPath = path.join(repoPath, ".agents", "skills", "vinisa", "SKILL.md");
     files.push({
         file: ".agents/skills/vinisa/SKILL.md",
         status: writeDirectFile(universalSkillPath, skillContent, true),
     });
+    // 2b. Local stack packs (.vinisa/stacks/<stack>.md) — preserve user edits unless --force
+    if (resolvedStacks.length > 0) {
+        const stackOutcomes = installStackPacks(repoPath, resolvedStacks, Boolean(options.force));
+        files.push(...stackOutcomes);
+    }
     // 3. Cursor rule (.cursor/rules/vinisa.mdc)
     const cursorRulePath = path.join(repoPath, ".cursor", "rules", "vinisa.mdc");
     files.push({
@@ -172,6 +187,8 @@ export async function upgradeRepository(options) {
         runner: options.runner,
         allIdes: options.allIdes,
         skillsOnly: true,
+        stacks: options.stacks,
+        inlineStacks: options.inlineStacks,
     });
     const hooks = upgradeInstalledHooks(repoPath, options.runner);
     return {

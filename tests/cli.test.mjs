@@ -2106,3 +2106,45 @@ test("dynamic question budget expands softMax -> hardMax on 30 .cs + 10 .razor h
     fs.rmSync(repo, { recursive: true, force: true });
   }
 });
+
+test("tiered SKILL.md and stack skill packs detect dotnet-razor, preserve edits, inline idempotently, and populate activeStacks", async () => {
+  const repo = initTempGitRepo("vinisa-stacks-");
+  try {
+    fs.writeFileSync(path.join(repo, "App.csproj"), "<Project></Project>\n", "utf8");
+    fs.writeFileSync(path.join(repo, "README.md"), "# app\n", "utf8");
+    execFileSync("git", ["-C", repo, "add", "-A"]);
+    execFileSync("git", ["-C", repo, "commit", "-q", "-m", "init"]);
+
+    const initRes = await initRepository({
+      repoPath: repo,
+      preset: "standard",
+      inlineStacks: true,
+    });
+    assert.ok(initRes.files.some((f) => f.file === ".vinisa/stacks/dotnet-razor.md" && f.status === "created"));
+
+    const skillMd = fs.readFileSync(path.join(repo, ".agents", "skills", "vinisa", "SKILL.md"), "utf8");
+    assert.match(skillMd, /Tier 1 — `small`/);
+    assert.match(skillMd, /Tier 2 — `medium`/);
+    assert.match(skillMd, /Tier 3 — `heavy`/);
+    assert.match(skillMd, /vinisa:stack:dotnet-razor/);
+
+    // Custom edit in local stack pack must be preserved on update-skills / upgrade without --force
+    const stackFile = path.join(repo, ".vinisa", "stacks", "dotnet-razor.md");
+    fs.writeFileSync(stackFile, "# Custom Team Razor Rules\n", "utf8");
+    const upgradeRes = await upgradeRepository({ repoPath: repo, inlineStacks: true });
+    assert.ok(upgradeRes.files.some((f) => f.file === ".vinisa/stacks/dotnet-razor.md" && f.status === "kept"));
+    assert.equal(fs.readFileSync(stackFile, "utf8"), "# Custom Team Razor Rules\n");
+
+    // Inline injection is idempotent (exactly one marker start)
+    const skillMd2 = fs.readFileSync(path.join(repo, ".agents", "skills", "vinisa", "SKILL.md"), "utf8");
+    assert.equal((skillMd2.match(/<!-- >>> vinisa:stack:dotnet-razor >>> -->/g) ?? []).length, 1);
+
+    // Stage a .razor file and confirm scan populates policy.activeStacks
+    fs.writeFileSync(path.join(repo, "Checkout.razor"), "@page \"/checkout\"\n<h1>Checkout</h1>\n", "utf8");
+    execFileSync("git", ["-C", repo, "add", "Checkout.razor"]);
+    const scanRes = scanRepository({ repoPath: repo, staged: true });
+    assert.ok(scanRes.policy.activeStacks?.some((s) => s.id === "dotnet-razor" && s.source === "local"));
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});

@@ -10,6 +10,11 @@ import {
   DEFAULT_CLI_RUNNER,
   getPresetConfig,
 } from "./presets.js";
+import {
+  detectRepoStacks,
+  injectInlineStackBlocks,
+  installStackPacks,
+} from "./stacks.js";
 import type { PresetName } from "./types.js";
 
 const MD_MARKER_START = "<!-- >>> vinisa >>> -->";
@@ -24,6 +29,8 @@ export interface InitOptions {
   allIdes?: boolean;
   force?: boolean;
   skillsOnly?: boolean;
+  stacks?: string[];
+  inlineStacks?: boolean;
 }
 
 export interface InitFileOutcome {
@@ -144,12 +151,30 @@ export async function initRepository(options: InitOptions): Promise<InitResult> 
     files.push({ file: CONFIG_FILE_NAME, status: cfgStatus });
   }
 
+  // Determine target stacks (explicit --stacks > auto-detect)
+  const resolvedStacks =
+    options.stacks && options.stacks.length > 0
+      ? options.stacks.includes("auto")
+        ? detectRepoStacks(repoPath)
+        : options.stacks
+      : detectRepoStacks(repoPath);
+
+  if (options.inlineStacks && resolvedStacks.length > 0) {
+    skillContent = injectInlineStackBlocks(skillContent, resolvedStacks);
+  }
+
   // 2. Universal Agent Skill (.agents/skills/vinisa/SKILL.md)
   const universalSkillPath = path.join(repoPath, ".agents", "skills", "vinisa", "SKILL.md");
   files.push({
     file: ".agents/skills/vinisa/SKILL.md",
     status: writeDirectFile(universalSkillPath, skillContent, true),
   });
+
+  // 2b. Local stack packs (.vinisa/stacks/<stack>.md) — preserve user edits unless --force
+  if (resolvedStacks.length > 0) {
+    const stackOutcomes = installStackPacks(repoPath, resolvedStacks, Boolean(options.force));
+    files.push(...stackOutcomes);
+  }
 
   // 3. Cursor rule (.cursor/rules/vinisa.mdc)
   const cursorRulePath = path.join(repoPath, ".cursor", "rules", "vinisa.mdc");
@@ -197,6 +222,8 @@ export async function upgradeRepository(options: {
   fromUrl?: string;
   runner?: string;
   allIdes?: boolean;
+  stacks?: string[];
+  inlineStacks?: boolean;
 }): Promise<UpgradeResult> {
   const repoPath = path.resolve(options.repoPath);
   const cfgPath = path.join(repoPath, CONFIG_FILE_NAME);
@@ -240,6 +267,8 @@ export async function upgradeRepository(options: {
     runner: options.runner,
     allIdes: options.allIdes,
     skillsOnly: true,
+    stacks: options.stacks,
+    inlineStacks: options.inlineStacks,
   });
 
   const hooks = upgradeInstalledHooks(repoPath, options.runner);

@@ -10,6 +10,7 @@ import {
 } from "./config.js";
 import { redactSecrets } from "./redact.js";
 import { computeOverallRisk, scoreFileRisk } from "./risk.js";
+import { matchDiffStacks } from "./stacks.js";
 import { findSessionByDiffHash } from "./storage.js";
 import { extractAddedUnits } from "./units.js";
 import type { DiffSource, FileRisk, FileStatus, PerCommitScanResult, ScanResult, SkillLevel } from "./types.js";
@@ -326,6 +327,7 @@ export function scanRepository(options: ScanOptions): ScanResult {
   const layerCount = new Set(effectiveFiles.map((f) => f.layer).filter(Boolean)).size;
   const highRiskFileCount = effectiveFiles.filter((f) => f.level === "high").length;
 
+  const activeStacks = matchDiffStacks(repoPath, effectiveFiles, cfg.stacks, loadedConfig.remoteSkills);
   const budget = computeQuestionBudget(cfg, {
     totalAddedUnits,
     highRiskFileCount,
@@ -375,6 +377,7 @@ export function scanRepository(options: ScanOptions): ScanResult {
       ...(loadedConfig.remoteSkills && loadedConfig.remoteSkills.length > 0
         ? { remoteSkills: loadedConfig.remoteSkills }
         : {}),
+      ...(activeStacks.length > 0 ? { activeStacks } : {}),
       scopeMode: cfg.scopeMode,
       ...(effectiveSkillLevel ? { skillLevel: effectiveSkillLevel } : {}),
       questionMode: cfg.questionMode,

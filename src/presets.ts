@@ -29,7 +29,20 @@ export function getPresetConfig(preset: PresetName): ReceiptConfig {
       maxCommitsPerScan: 15,
       questionMode: "adaptive",
       maxQuestions: 10,
-      adaptiveQuestions: { base: 2, perNewUnits: 2, perHighRiskFile: 1, min: 2 },
+      adaptiveQuestions: {
+        base: 2,
+        perNewUnits: 2,
+        perNewFiles: 3,
+        perModifiedFiles: 8,
+        perHighRiskFile: 1,
+        churnTiers: [200, 600, 1500],
+        layerSpreadMax: 3,
+        min: 2,
+        softMax: 10,
+        hardMax: 16,
+        megaCommitFiles: 15,
+        megaCommitChurn: 800,
+      },
       maxFiles: 5,
       maxChangedFiles: 40,
       maxDiffChars: 24000,
@@ -47,8 +60,21 @@ export function getPresetConfig(preset: PresetName): ReceiptConfig {
     scopeMode: "branch",
     maxCommitsPerScan: 10,
     questionMode: "adaptive",
-    maxQuestions: 6,
-    adaptiveQuestions: { base: 2, perNewUnits: 3, perHighRiskFile: 1, min: 1 },
+    maxQuestions: 8,
+    adaptiveQuestions: {
+      base: 2,
+      perNewUnits: 3,
+      perNewFiles: 3,
+      perModifiedFiles: 8,
+      perHighRiskFile: 1,
+      churnTiers: [200, 600, 1500],
+      layerSpreadMax: 3,
+      min: 1,
+      softMax: 8,
+      hardMax: 14,
+      megaCommitFiles: 15,
+      megaCommitChurn: 800,
+    },
     maxFiles: 3,
     maxChangedFiles: 25,
     maxDiffChars: 16000,
@@ -64,80 +90,79 @@ export function getPresetConfig(preset: PresetName): ReceiptConfig {
 export function buildDefaultSkillMd(runner = DEFAULT_CLI_RUNNER): string {
   return `---
 name: vinisa
-description: Vinisa (විනිස) — Zero-key developer comprehension check, decision recall, and reporting directly in AI chat. Supports "vinisa", "/vinisa help", presets (lite|standard|strict), skill levels (intern|junior|mid|senior), and all CLI subcommands.
+description: Vinisa (විනිස) — Zero-key developer comprehension check with tiered questioning, dynamic budgets, and pluggable tech-stack skill packs. Supports "vinisa", "/vinisa help", presets (lite|standard|strict), skill levels (intern|junior|mid|senior), and all CLI subcommands.
 ---
 
-# Vinisa (විනිස) — Agent-Native Skill
+# Vinisa (විනිස) — Tiered Agent Skill
 
 Activate when the user says \`vinisa\`, \`/vinisa\`, or any \`vinisa <command/option>\` in chat.
 
 ## Non-Negotiable Rules
 
 1. **NEVER answer your own questions.** Never pre-fill, draft, or suggest answers for the developer.
-2. **\`save\` is strictly local-only by default (zero network calls).** Never skip saving out of concern for outbound sync. Syncing happens separately when the user runs \`vinisa sync .\` or via an optional \`post-commit\` hook.
+2. **\`save\` is strictly local-only by default (zero network calls).** Never skip saving out of concern for outbound sync. Syncing runs separately via \`vinisa sync .\` or an optional \`post-commit\` hook.
 
 ## \`vinisa help\` / \`/vinisa help\`
 
-If the user types \`vinisa help\` or \`/vinisa help\`, print this concise cheat sheet directly in chat without running a scan:
+Print this cheat sheet directly in chat without running a scan:
 - **Comprehension Check:** \`vinisa\` (default), \`vinisa lite\` (2 fixed Qs), \`vinisa standard\` (adaptive), \`vinisa strict\` (per-commit, no skip)
 - **Diff Targets:** \`vinisa --staged\`, \`vinisa --last\`, \`vinisa --commit <sha>\`, \`vinisa --per-commit\`, \`vinisa --force\`
 - **Skill Calibration:** \`vinisa intern\`, \`vinisa junior\`, \`vinisa mid\`, \`vinisa senior\` (or \`VINISA_SKILL_LEVEL\` in \`.env\`)
-- **Other Commands (runnable in chat):**
-  - \`vinisa show\` — view saved local sessions
-  - \`vinisa search <query>\` — search past Q&A decisions (\`--ask\`, \`--local\`, \`--repos a,b\`)
-  - \`vinisa report\` — export client-ready verification summary (\`--since 14d\`, \`--format md|html\`)
-  - \`vinisa digest\` — cross-repo lead digest & \`needs-review\` triage (\`--since 7d\`)
-  - \`vinisa analyze\` — batch skill-gap tags, depth (0–3) & training insights (\`--since 30d\`, \`--ask\`, \`--local\`)
-  - \`vinisa sync\` / \`vinisa pr\` — push pending local sessions or attach walkthrough to GitHub PR
-  - \`vinisa test-adapter\` / \`vinisa doctor\` / \`vinisa check\` — verify sync target, env, or CI readiness
-  - \`vinisa hook install --type pre-commit --mode warn|require\` (or \`post-commit\`) — opt-in Git hooks (bypass: \`VINISA_SKIP_HOOK=1\`, \`VINISA_SKIP_SYNC=1\`)
+- **Other Commands:** \`show\`, \`search <query>\`, \`report\`, \`digest\`, \`analyze\`, \`link\`, \`sync\`, \`pr\`, \`test-adapter\`, \`doctor\`, \`check\`, \`upgrade\`, \`hook\`
 
 ## Chat Subcommand Routing
 
-When the user types a subcommand in chat (with or without \`/\`, e.g. \`/vinisa search "redis"\` or \`vinisa test-adapter\`):
-- Run \`${runner} <subcommand> [args]\` directly in the repo and present the output cleanly in chat.
-- For \`vinisa search <query>\`, run \`${runner} search "<query>" --json\` and synthesize a concise answer citing exact \`commitSha\`, \`file\`, and \`symbol\`.
+For any subcommand (e.g. \`/vinisa search "redis"\`, \`vinisa test-adapter\`, \`vinisa link\`):
+- Run \`${runner} <subcommand> [args]\` directly and show the output cleanly.
+- For \`vinisa search <query>\`, run \`${runner} search "<query>" --json\` and cite exact \`commitSha\`, \`file\`, and \`symbol\`.
 
-## Comprehension Check Workflow (100% Local)
+## Comprehension Check Workflow (Tiered Execution)
 
-1. **Scan the repo** (map \`lite|standard|strict\` -> \`--preset <name>\`; map \`intern|junior|mid|senior\` -> \`--level <level>\`):
-   \`\`\`bash
-   ${runner} scan .
-   \`\`\`
-   Optional flags: \`--staged\`, \`--last\`, \`--commit <sha>\`, \`--per-commit\`, \`--preset <name>\`, \`--level <skill>\`, \`--force\`.
+### Phase 0 — Scan & Load Context
+1. Run \`${runner} scan .\` (map \`lite|standard|strict\` -> \`--preset\`; map \`intern|junior|mid|senior\` -> \`--level\`; pass \`--staged|--last|--commit|--per-commit|--force\` if requested).
+2. Handle skip / per-commit state:
+   - If \`mode === "per-commit"\`: if \`pendingCount === 0\`, report verified and stop. Otherwise process \`pendingCommits\` one at a time (\`Commit 1/N\`) and save each with \`--commit <commitSha>\`.
+   - Single-diff mode: stop if \`skippedLowRisk\` or \`alreadyAnswered\` is \`true\` (unless \`--force\`).
+3. If \`policy.activeStacks\` is non-empty, read each listed stack pack file (remote-cached packs from \`vinisa-hq\` take priority over local \`.vinisa/stacks/*.md\`) and apply its **Layer Map**, **Failure Modes**, **Noise Rules**, and **Skill-Level Lens**.
+4. Show \`policy.questionBreakdown\` and \`policy.tier\` briefly when adaptive. If \`warning\` is present (heavy/large commit), surface it concisely.
 
-2. **Check policy & skip conditions:**
-   - **If output has \`"mode": "per-commit"\`:**
-     - If \`pendingCount === 0\`, tell the user all recent commits are already verified or low-risk and stop.
-     - Otherwise step through each entry in \`pendingCommits\` one at a time (\`Commit 1/N\`, \`2/N\`, ...), ask its questions, wait for the human's answers, and save each with \`--commit <commitSha>\` before moving to the next.
-   - **If single-diff mode:**
-     - Stop if \`skippedLowRisk\` or \`alreadyAnswered\` is \`true\` (unless \`--force\`).
-   - If \`warning\` is present (large diff), suggest re-running with \`--last\`, \`--staged\`, or \`--per-commit\`.
-   - Ask up to \`policy.recommendedQuestions\` questions (show \`policy.questionBreakdown\` when adaptive).
+### Execute According to \`policy.tier\`
 
-3. **Calibrate questions to \`policy.skillLevel\` (learning-first):**
-   - **\`intern\`:** Focus on foundational purpose, entry points, and *why* a pattern exists (encouraging tone, starting point to learn).
-   - **\`junior\`:** Focus on control flow, null/error handling, and basic edge cases.
-   - **\`mid\`:** Focus on invariants, state transitions, and API contracts.
-   - **\`senior\` (or unset):** Focus on concurrency races, security boundaries, failure modes, and architectural trade-offs.
-   - Target \`addedUnits\` (new classes, methods, functions) and \`topFiles\`. Cluster by module boundary on large commits.
-   - **Stop and wait for the human's own answers.**
+- **Tier 1 — \`small\` (1–4 Qs, focused diff):**
+  - Single round of direct unit-level questions on \`addedUnits\` and \`topFiles\`.
+- **Tier 2 — \`medium\` (5–8 Qs, feature diff):**
+  - Single round grouped by layer using \`policy.questionPlan\`:
+    - \`architecture\`: cross-file data flow and contracts.
+    - \`riskDeepDive\`: high-risk logic, mutations, error handling, invariants.
+- **Tier 3 — \`heavy\` (9+ Qs, mega-commit / multi-layer):**
+  - Split into clear headings (or 2 conversational rounds to prevent fatigue) using \`policy.questionPlan\`:
+    - **Bucket A — Architecture & Boundaries (\`architecture\`):** cross-layer contracts (e.g. UI <-> Service <-> Data/DI).
+    - **Bucket B — High-Risk & Core Logic (\`riskDeepDive\`):** mutations, auth, DB transactions, concurrency.
+    - **Bucket C — AI Blind-Spot Spot Checks (\`spotCheck\`):** sample across newly added files so generated glue code is verified.
 
-4. **Save exact answers locally (zero network calls):**
-   - If the developer honestly says they are unsure about an AI-generated section, keep their words and set \`"needsReview": true\`.
-   - If \`policy.skipAllowed\` is \`true\` and they skip a question, set \`"skipped": true\`.
-   - Include optional \`file\`, \`lines\`, and \`symbol\` on each Q&A entry when targeting a specific unit, and pass \`--level <policy.skillLevel>\` if \`policy.skillLevel\` is set.
-   - Run (local write only — never add \`--sync\` inside chat unless the user asks):
-     \`\`\`bash
-     ${runner} save . --mode agent-skill --qa-file <tmp-qa.json> --markdown
-     \`\`\`
-   - After saving, remind the user they can push synced targets anytime with \`vinisa sync .\` (or automatically via an optional \`post-commit\` hook).
+### Calibrate Depth to \`policy.skillLevel\` (Learning-First)
+- **\`intern\`:** Foundational purpose, entry points, and *why* a pattern exists (encouraging tone).
+- **\`junior\`:** Control flow, null/error handling, basic edge cases.
+- **\`mid\`:** Invariants, state transitions, API/service contracts.
+- **\`senior\` (or unset):** Concurrency races, security boundaries, failure modes, trade-offs.
+
+**STOP and wait for the human developer's own answers.**
+
+### Save Exact Answers Locally (Zero Network Calls)
+- If unsure about AI-generated code, keep the developer's exact words and set \`"needsReview": true\`.
+- If \`policy.skipAllowed\` is \`true\` and a question is skipped, set \`"skipped": true\`.
+- Attach optional \`file\`, \`lines\`, and \`symbol\` on each Q&A entry; pass \`--level <policy.skillLevel>\` if set.
+- Run (never add \`--sync\` in chat unless asked):
+  \`\`\`bash
+  ${runner} save . --mode agent-skill --qa-file <tmp-qa.json> --markdown
+  \`\`\`
+- Remind the user they can push synced targets anytime with \`vinisa sync .\` (or \`post-commit\` hook).
 `;
 }
 
 export function buildCursorRuleMdc(runner = DEFAULT_CLI_RUNNER): string {
   return `---
-description: Vinisa (විනිස) zero-key PR/diff comprehension check, help, and chat commands
+description: Vinisa (විනිස) zero-key PR/diff comprehension check, tiered skill runner, and chat commands
 alwaysApply: false
 ---
 
@@ -145,13 +170,13 @@ alwaysApply: false
 
 When the user says \`vinisa\`, \`/vinisa\`, or any \`vinisa <subcommand>\`:
 
-1. **Help:** If asked for \`vinisa help\` or \`/vinisa help\`, list presets (\`lite\`, \`standard\`, \`strict\`), diff flags (\`--staged\`, \`--last\`, \`--per-commit\`), skill levels (\`intern\`, \`junior\`, \`mid\`, \`senior\`), and subcommands (\`show\`, \`search\`, \`report\`, \`digest\`, \`analyze\`, \`sync\`, \`pr\`, \`test-adapter\`, \`doctor\`, \`check\`, \`hook\`).
-2. **Direct subcommands:** For \`search\`, \`report\`, \`digest\`, \`analyze\`, \`show\`, \`sync\`, \`pr\`, \`test-adapter\`, \`doctor\`, \`check\`, or \`hook\`, execute \`${runner} <subcommand> ...\` directly and return the result.
+1. **Help:** List presets (\`lite|standard|strict\`), diff flags (\`--staged|--last|--per-commit\`), skill levels (\`intern|junior|mid|senior\`), and subcommands (\`show\`, \`search\`, \`report\`, \`digest\`, \`analyze\`, \`link\`, \`sync\`, \`pr\`, \`test-adapter\`, \`doctor\`, \`check\`, \`upgrade\`, \`hook\`).
+2. **Direct subcommands:** Run \`${runner} <subcommand> ...\` directly and return the output.
 3. **Comprehension check (100% local):**
-   - Run \`${runner} scan .\` (mapping \`lite|standard|strict\` to \`--preset\` and \`intern|junior|mid|senior\` to \`--level\`).
-   - If \`mode === "per-commit"\`, step through \`pendingCommits\` one by one and save each with \`--commit <commitSha>\`; otherwise stop if \`skippedLowRisk\` or \`alreadyAnswered\` is \`true\`.
-   - Calibrate up to \`policy.recommendedQuestions\` questions to \`policy.skillLevel\` targeting \`addedUnits\` and \`topFiles\`. **STOP and wait for the developer's own answers.** Never auto-fill or suggest answers.
-   - Save exact answers **locally only** (zero network calls): \`${runner} save . --mode agent-skill --qa-file <tmp.json> --markdown\` (pass \`--staged\` / \`--commit <sha>\` / \`--level\` to match scan; use \`"needsReview": true\` if unsure). Remind the user that \`vinisa sync .\` or \`post-commit\` handles external sync.
+   - Run \`${runner} scan .\` and read \`.agents/skills/vinisa/SKILL.md\` plus any stack packs in \`policy.activeStacks\`.
+   - Follow \`policy.tier\` (\`small|medium|heavy\`) and \`policy.questionPlan\` calibrated to \`policy.skillLevel\`.
+   - **NEVER answer, draft, or suggest answers.** Wait for the human's own words.
+   - Save locally only: \`${runner} save . --mode agent-skill --qa-file <tmp.json> --markdown\`.
 `;
 }
 
@@ -159,14 +184,10 @@ export function buildAgentsSnippet(runner = DEFAULT_CLI_RUNNER): string {
   return `## Vinisa (විනිස) — Comprehension Check & Chat Commands
 
 When asked to run \`vinisa\`, \`/vinisa\`, or any \`vinisa <subcommand>\` in chat:
-- **Help (\`vinisa help\`):** Show presets (\`lite|standard|strict\`), diff flags (\`--staged|--last|--per-commit\`), skill levels (\`intern|junior|mid|senior\`), and subcommands (\`show\`, \`search\`, \`report\`, \`digest\`, \`analyze\`, \`sync\`, \`pr\`, \`test-adapter\`, \`doctor\`, \`check\`, \`hook\`).
-- **Subcommands:** Run \`${runner} <subcommand> ...\` directly in the repo and show the output.
-- **Comprehension check (100% local):**
-  1. Run \`${runner} scan .\` (map \`lite|standard|strict\` -> \`--preset\`, \`intern|junior|mid|senior\` -> \`--level\`).
-  2. If \`mode === "per-commit"\`, step through \`pendingCommits\` one commit at a time and save each with \`--commit <commitSha>\`; otherwise stop if \`skippedLowRisk\` or \`alreadyAnswered\` is \`true\`.
-  3. Calibrate up to \`policy.recommendedQuestions\` questions to \`policy.skillLevel\` (\`intern\` = foundational concepts, \`junior\` = control flow/errors, \`mid\` = invariants, \`senior\` = concurrency/architecture) targeting \`addedUnits\` and \`topFiles\`.
-  4. **Never answer, draft, or suggest answers yourself.** Wait for the human developer's own words.
-  5. Save exact answers **locally only** (zero network calls): \`${runner} save . --mode agent-skill --qa-file <tmp.json> --markdown\` (pass \`--staged\` / \`--commit <sha>\` / \`--level\` to match scan; use \`"needsReview": true\` when unsure). External syncing runs separately via \`vinisa sync .\` or an optional \`post-commit\` hook.`;
+- **Non-negotiable rules:** Never answer, draft, or suggest answers yourself. \`save\` is strictly locally only (zero network calls) unless \`--sync\` is requested.
+- **Full workflow:** Read \`.agents/skills/vinisa/SKILL.md\` (and any stack pack paths returned in \`policy.activeStacks\`) and follow \`policy.tier\` + \`policy.questionPlan\` from \`${runner} scan .\`.
+- **Direct subcommands / help:** Run \`${runner} <subcommand> ...\` directly (\`show\`, \`search\`, \`report\`, \`digest\`, \`analyze\`, \`link\`, \`sync\`, \`pr\`, \`test-adapter\`, \`doctor\`, \`check\`, \`upgrade\`, \`hook\`).
+- **Save:** \`${runner} save . --mode agent-skill --qa-file <tmp.json> --markdown\` (pass matching \`--staged\` / \`--commit <sha>\` / \`--level\`; mark unsure answers \`"needsReview": true\`).`;
 }
 
 export function buildCopilotInstructionsSnippet(runner = DEFAULT_CLI_RUNNER): string {

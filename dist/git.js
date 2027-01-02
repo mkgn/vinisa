@@ -4,6 +4,7 @@ import path from "node:path";
 import { computeQuestionBudget, loadRepoConfig, resolveEffectiveSkillLevel, resolveEffectiveSyncTargets, } from "./config.js";
 import { redactSecrets } from "./redact.js";
 import { computeOverallRisk, scoreFileRisk } from "./risk.js";
+import { matchDiffStacks } from "./stacks.js";
 import { findSessionByDiffHash } from "./storage.js";
 import { extractAddedUnits } from "./units.js";
 const GENERATED_FILE_PATTERNS = [
@@ -296,6 +297,7 @@ export function scanRepository(options) {
     const effectiveAdditions = effectiveFiles.reduce((sum, f) => sum + f.additions, 0);
     const layerCount = new Set(effectiveFiles.map((f) => f.layer).filter(Boolean)).size;
     const highRiskFileCount = effectiveFiles.filter((f) => f.level === "high").length;
+    const activeStacks = matchDiffStacks(repoPath, effectiveFiles, cfg.stacks, loadedConfig.remoteSkills);
     const budget = computeQuestionBudget(cfg, {
         totalAddedUnits,
         highRiskFileCount,
@@ -343,6 +345,7 @@ export function scanRepository(options) {
             ...(loadedConfig.remoteSkills && loadedConfig.remoteSkills.length > 0
                 ? { remoteSkills: loadedConfig.remoteSkills }
                 : {}),
+            ...(activeStacks.length > 0 ? { activeStacks } : {}),
             scopeMode: cfg.scopeMode,
             ...(effectiveSkillLevel ? { skillLevel: effectiveSkillLevel } : {}),
             questionMode: cfg.questionMode,

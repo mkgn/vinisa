@@ -61,6 +61,8 @@ Init / Update-Skills Options:
   --preset <name>       lite | standard (default) | strict
   --from <url>          Fetch remote .vinisa.json (+ optional SKILL.md) from HTTPS base/JSON URL
   --runner <cmd>        CLI command written into skills (default: "${DEFAULT_CLI_RUNNER}")
+  --stacks <list>       Comma-separated stack packs (dotnet-razor,react-next,node-api,sql-migrations,auto)
+  --inline-stacks       Inject stack pack rubrics directly into SKILL.md via markers
   --all                 Also wire .github/copilot-instructions.md even if .github/ does not exist
   --force               Overwrite existing .vinisa.json
 
@@ -272,6 +274,8 @@ async function main() {
                 output: { type: "string" },
                 "per-commit": { type: "boolean" },
                 runner: { type: "string" },
+                stacks: { type: "string" },
+                "inline-stacks": { type: "boolean" },
                 level: { type: "string" },
                 sync: { type: "boolean" },
                 "no-sync": { type: "boolean" },
@@ -348,11 +352,16 @@ async function main() {
     }
     if (command === "upgrade") {
         const repoRoot = getGitRoot(targetPath);
+        const stacksArg = typeof values.stacks === "string" && values.stacks.trim()
+            ? values.stacks.split(",").map((s) => s.trim()).filter(Boolean)
+            : undefined;
         const res = await upgradeRepository({
             repoPath: repoRoot,
             fromUrl: typeof values.from === "string" ? values.from : undefined,
             runner: typeof values.runner === "string" ? values.runner : undefined,
             allIdes: Boolean(values.all),
+            stacks: stacksArg,
+            inlineStacks: Boolean(values["inline-stacks"]),
         });
         console.log(JSON.stringify(res, null, 2));
         return;
@@ -404,6 +413,9 @@ async function main() {
         return;
     }
     if (command === "init" || command === "update-skills") {
+        const stacksArg = typeof values.stacks === "string" && values.stacks.trim()
+            ? values.stacks.split(",").map((s) => s.trim()).filter(Boolean)
+            : undefined;
         const res = await initRepository({
             repoPath: targetPath,
             preset: presetOverride,
@@ -412,6 +424,8 @@ async function main() {
             allIdes: Boolean(values.all),
             force: Boolean(values.force),
             skillsOnly: command === "update-skills",
+            stacks: stacksArg,
+            inlineStacks: Boolean(values["inline-stacks"]),
         });
         console.log(JSON.stringify(res, null, 2));
         console.error('Next step: Open Cursor, Claude Code, Copilot, or Antigravity and type "vinisa".');

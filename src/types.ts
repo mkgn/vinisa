@@ -99,6 +99,7 @@ export interface ReceiptConfig {
   redactTerms: string[];
   allowedSyncRepos: string[];
   skipAllowed: boolean;
+  stacks?: string[];
   syncTargets?: Record<string, SyncConfig>;
 }
 
@@ -126,6 +127,13 @@ export interface CachedSkillRef {
   id: string;
   path: string;
   versionHash?: string;
+}
+
+export interface StackPackRef {
+  id: string;
+  path: string;
+  source: "local" | "remote";
+  matchedFiles: string[];
 }
 
 export interface ScanResult {
@@ -160,6 +168,7 @@ export interface ScanResult {
     lockedKeys?: string[];
     skillVersionHash?: string;
     remoteSkills?: CachedSkillRef[];
+    activeStacks?: StackPackRef[];
     scopeMode: ScopeMode;
     skillLevel?: SkillLevel;
     questionMode: QuestionMode;
