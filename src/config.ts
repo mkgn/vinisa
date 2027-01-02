@@ -4,9 +4,12 @@ import path from "node:path";
 import { getPresetConfig } from "./presets.js";
 import type {
   AdaptiveQuestionsConfig,
+  CachedSkillRef,
+  ConfigSource,
   PresetName,
   QuestionMode,
   ReceiptConfig,
+  RemoteSkillOverride,
   ScopeMode,
   SkillLevel,
   SyncConfig,
@@ -16,6 +19,7 @@ import type {
 export const CONFIG_FILE_NAME = ".vinisa.json";
 export const CURRENT_SCHEMA_VERSION = 1;
 const POLICY_CACHE_FILE = "vinisa-policy-cache.json";
+const SKILLS_CACHE_DIR = "vinisa-skills";
 
 export const DEFAULT_ADAPTIVE_QUESTIONS: AdaptiveQuestionsConfig = {
   base: 2,
@@ -305,10 +309,12 @@ export function resolveEffectiveSkillLevel(
 
 export interface LoadedConfig {
   config: ReceiptConfig;
-  source: "default" | ".vinisa.json" | "remote+local" | "preset";
+  source: ConfigSource;
   path?: string;
   extendsUrl?: string;
   lockedKeys?: string[];
+  skillVersionHash?: string;
+  remoteSkills?: CachedSkillRef[];
 }
 
 export function loadRepoConfig(repoPath: string, presetOverride?: PresetName): LoadedConfig {
@@ -347,12 +353,13 @@ export function loadRepoConfig(repoPath: string, presetOverride?: PresetName): L
 interface PolicyCacheEntry {
   url: string;
   fetchedAt: number;
+  etag?: string;
   policy: Record<string, unknown>;
 }
 
-function getCachePath(repoPath: string): string | null {
+function getGitPath(repoPath: string, name: string): string | null {
   try {
-    const out = execFileSync("git", ["-C", repoPath, "rev-parse", "--git-path", POLICY_CACHE_FILE], {
+    const out = execFileSync("git", ["-C", repoPath, "rev-parse", "--git-path", name], {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
     }).trim();
@@ -364,7 +371,66 @@ function getCachePath(repoPath: string): string | null {
   }
   const gitDir = path.join(repoPath, ".git");
   if (!fs.existsSync(gitDir) || !fs.statSync(gitDir).isDirectory()) return null;
-  return path.join(gitDir, POLICY_CACHE_FILE);
+  return path.join(gitDir, name);
+}
+
+function getCachePath(repoPath: string): string | null {
+  return getGitPath(repoPath, POLICY_CACHE_FILE);
+}
+
+function sanitizeSkillId(raw: string): string {
+  return raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, "-")
+    .replace(/^-+|-+$/g, "") || "skill";
+}
+
+function parseRemoteSkillOverrides(raw: unknown): RemoteSkillOverride[] {
+  if (!Array.isArray(raw)) return [];
+  const results: RemoteSkillOverride[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const obj = item as Record<string, unknown>;
+    if (typeof obj.id !== "string" || !obj.id.trim()) continue;
+    if (typeof obj.content !== "string" || !obj.content.trim()) continue;
+    results.push({
+      id: obj.id.trim(),
+      content: obj.content,
+      ...(typeof obj.versionHash === "string" && obj.versionHash.trim()
+        ? { versionHash: obj.versionHash.trim() }
+        : {}),
+    });
+  }
+  return results;
+}
+
+function cacheRemoteSkills(
+  repoPath: string,
+  overrides: RemoteSkillOverride[],
+  policyVersionHash?: string
+): CachedSkillRef[] {
+  if (overrides.length === 0) return [];
+  const dir = getGitPath(repoPath, SKILLS_CACHE_DIR);
+  if (!dir) return [];
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    const cachedRefs: CachedSkillRef[] = [];
+    for (const skill of overrides) {
+      const safeId = sanitizeSkillId(skill.id);
+      const filePath = path.join(dir, `${safeId}.md`);
+      fs.writeFileSync(filePath, skill.content, "utf8");
+      const versionHash = skill.versionHash ?? policyVersionHash;
+      cachedRefs.push({
+        id: skill.id,
+        path: filePath,
+        ...(versionHash ? { versionHash } : {}),
+      });
+    }
+    return cachedRefs;
+  } catch {
+    return [];
+  }
 }
 
 function readPolicyCache(cachePath: string | null, url: string): PolicyCacheEntry | null {
@@ -413,24 +479,44 @@ export async function loadRepoConfigWithExtends(
   const cached = readPolicyCache(cachePath, extendsUrl);
 
   let remoteRaw: Record<string, unknown> | null = null;
+  let usedStaleCache = false;
   if (cached && Date.now() - cached.fetchedAt < ttlMs) {
     remoteRaw = cached.policy;
   } else {
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 2500);
+    const timeout = setTimeout(() => controller.abort(), 1500);
     const headers: Record<string, string> = { accept: "application/json" };
-    const token = process.env.VINISA_SYNC_TOKEN?.trim() || process.env.GITHUB_TOKEN?.trim() || process.env.GH_TOKEN?.trim();
+    // Scoped auth only: never leak GITHUB_TOKEN / GH_TOKEN to arbitrary HQ endpoints.
+    const token = process.env.VINISA_HQ_TOKEN?.trim() || process.env.VINISA_SYNC_TOKEN?.trim();
     if (token) {
       headers.authorization = `Bearer ${token}`;
+    }
+    if (cached?.etag) {
+      headers["if-none-match"] = cached.etag;
     }
 
     try {
       const res = await fetch(extendsUrl, { headers, signal: controller.signal });
-      if (res.ok) {
+      if (res.status === 304 && cached) {
+        remoteRaw = cached.policy;
+        const etag = res.headers.get("etag") ?? cached.etag;
+        writePolicyCache(cachePath, {
+          url: extendsUrl,
+          fetchedAt: Date.now(),
+          ...(etag ? { etag } : {}),
+          policy: cached.policy,
+        });
+      } else if (res.ok) {
         const data = (await res.json()) as unknown;
         if (data && typeof data === "object" && !Array.isArray(data)) {
           remoteRaw = data as Record<string, unknown>;
-          writePolicyCache(cachePath, { url: extendsUrl, fetchedAt: Date.now(), policy: remoteRaw });
+          const etag = res.headers.get("etag")?.trim() || undefined;
+          writePolicyCache(cachePath, {
+            url: extendsUrl,
+            fetchedAt: Date.now(),
+            ...(etag ? { etag } : {}),
+            policy: remoteRaw,
+          });
         }
       }
     } catch {
@@ -441,6 +527,7 @@ export async function loadRepoConfigWithExtends(
 
     if (!remoteRaw && cached) {
       remoteRaw = cached.policy;
+      usedStaleCache = true;
     }
   }
 
@@ -452,10 +539,24 @@ export async function loadRepoConfigWithExtends(
   const safeRemote = { ...remoteRaw };
   delete safeRemote.extends;
 
-  // FR-2: Org lockedKeys cannot be overridden by repo-level .vinisa.json (supports "syncTargets.<id>").
+  const skillVersionHash =
+    typeof safeRemote.skillVersionHash === "string" && safeRemote.skillVersionHash.trim()
+      ? safeRemote.skillVersionHash.trim()
+      : undefined;
+  const skillOverrides = parseRemoteSkillOverrides(safeRemote.skillOverrides);
+  const remoteSkills = cacheRemoteSkills(repoPath, skillOverrides, skillVersionHash);
+
+  // FR-2 + HQ readiness: Org lockedKeys cannot be overridden by repo-level .vinisa.json.
+  // Supports whole-object "syncTargets" lock (remote targets replace local) and "syncTargets.<id>".
   const lockedKeys = toStringArray(safeRemote.lockedKeys);
+  const lockAllSyncTargets = lockedKeys.includes("syncTargets");
   const filteredLocal: Record<string, unknown> = { ...rawLocal };
   for (const key of lockedKeys) {
+    if (key === "syncTargets") {
+      delete filteredLocal.syncTargets;
+      delete filteredLocal.sync;
+      continue;
+    }
     if (key.startsWith("syncTargets.")) {
       const targetId = key.slice("syncTargets.".length);
       if (filteredLocal.syncTargets && typeof filteredLocal.syncTargets === "object") {
@@ -472,15 +573,20 @@ export async function loadRepoConfigWithExtends(
 
   const remoteParsed = parseConfigObject(safeRemote, DEFAULT_CONFIG);
   const merged = parseConfigObject(filteredLocal, remoteParsed);
+  if (lockAllSyncTargets) {
+    merged.syncTargets = remoteParsed.syncTargets ? { ...remoteParsed.syncTargets } : undefined;
+  }
   if (lockedKeys.length > 0) {
     merged.lockedKeys = lockedKeys;
   }
 
   return {
     config: merged,
-    source: "remote+local",
+    source: usedStaleCache ? "remote-cached" : "remote+local",
     path: localLoaded.path,
     extendsUrl,
     ...(lockedKeys.length > 0 ? { lockedKeys } : {}),
+    ...(skillVersionHash ? { skillVersionHash } : {}),
+    ...(remoteSkills.length > 0 ? { remoteSkills } : {}),
   };
 }

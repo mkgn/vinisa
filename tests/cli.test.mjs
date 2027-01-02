@@ -1828,3 +1828,204 @@ test("upgradeRepository migrates legacy sync key, sets schemaVersion, and preser
     fs.rmSync(repo, { recursive: true, force: true });
   }
 });
+
+test("HQ readiness: whole-object syncTargets lock, scoped auth, ETag 304, remote skills cache, and offline fallback", async () => {
+  const repo = initTempGitRepo("vinisa-hq-");
+  const prevHqToken = process.env.VINISA_HQ_TOKEN;
+  const prevGhToken = process.env.GITHUB_TOKEN;
+  const seenAuth = [];
+  const seenIfNoneMatch = [];
+  let mode = "ok";
+
+  const server = http.createServer((req, res) => {
+    seenAuth.push(req.headers.authorization ?? "");
+    seenIfNoneMatch.push(req.headers["if-none-match"] ?? "");
+    if (mode === "down") {
+      req.socket.destroy();
+      return;
+    }
+    if (mode === "304" && req.headers["if-none-match"] === '"etag-v1"') {
+      res.writeHead(304, { etag: '"etag-v1"' });
+      res.end();
+      return;
+    }
+    res.writeHead(200, { "content-type": "application/json", etag: '"etag-v1"' });
+    res.end(
+      JSON.stringify({
+        lockedKeys: ["syncTargets"],
+        policyCacheTtlSec: 0,
+        skillVersionHash: "sha256:skill-v1",
+        skillOverrides: [
+          {
+            id: "dotnet-razor",
+            content: "# DotNet Razor Skill\nCheck DI lifetimes.\n",
+          },
+        ],
+        syncTargets: {
+          hq: {
+            type: "http",
+            endpoint: `http://127.0.0.1:${server.address().port}/api/v1/sessions`,
+            tokenEnv: "VINISA_HQ_TOKEN",
+          },
+        },
+      })
+    );
+  });
+
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const port = server.address().port;
+  const policyUrl = `http://127.0.0.1:${port}/api/v1/projects/demo/policy`;
+
+  try {
+    fs.writeFileSync(
+      path.join(repo, ".vinisa.json"),
+      JSON.stringify({
+        schemaVersion: 1,
+        project: "demo",
+        extends: policyUrl,
+        policyCacheTtlSec: 0,
+        syncTargets: {
+          localIssues: { type: "github-issue", repo: "org/demo" },
+        },
+      }),
+      "utf8"
+    );
+
+    // 1. Only VINISA_HQ_TOKEN should be sent, never GITHUB_TOKEN.
+    delete process.env.VINISA_HQ_TOKEN;
+    process.env.GITHUB_TOKEN = "ghp_should_not_leak";
+    const loaded1 = await loadRepoConfigWithExtends(repo);
+    assert.equal(seenAuth[0], "");
+    assert.equal(loaded1.source, "remote+local");
+    assert.deepEqual(Object.keys(loaded1.config.syncTargets ?? {}), ["hq"]);
+    assert.equal(loaded1.skillVersionHash, "sha256:skill-v1");
+    assert.equal(loaded1.remoteSkills?.length, 1);
+    assert.ok(fs.existsSync(loaded1.remoteSkills[0].path));
+    assert.match(fs.readFileSync(loaded1.remoteSkills[0].path, "utf8"), /Check DI lifetimes/);
+
+    // 2. Backdate cache so CLI re-fetches with VINISA_HQ_TOKEN and sends If-None-Match.
+    const cachePath = path.join(repo, ".git", "vinisa-policy-cache.json");
+    const backdate = () => {
+      const entry = JSON.parse(fs.readFileSync(cachePath, "utf8"));
+      entry.fetchedAt = Date.now() - 120_000;
+      fs.writeFileSync(cachePath, JSON.stringify(entry), "utf8");
+    };
+    backdate();
+    process.env.VINISA_HQ_TOKEN = "hq_secret_123";
+    mode = "304";
+    const loaded2 = await loadRepoConfigWithExtends(repo);
+    assert.equal(seenAuth[1], "Bearer hq_secret_123");
+    assert.equal(seenIfNoneMatch[1], '"etag-v1"');
+    assert.equal(loaded2.source, "remote+local");
+    assert.deepEqual(Object.keys(loaded2.config.syncTargets ?? {}), ["hq"]);
+
+    // 3. Offline fallback uses stale cache and marks source as remote-cached.
+    backdate();
+    mode = "down";
+    const loaded3 = await loadRepoConfigWithExtends(repo);
+    assert.equal(loaded3.source, "remote-cached");
+    assert.deepEqual(Object.keys(loaded3.config.syncTargets ?? {}), ["hq"]);
+  } finally {
+    if (prevHqToken === undefined) delete process.env.VINISA_HQ_TOKEN;
+    else process.env.VINISA_HQ_TOKEN = prevHqToken;
+    if (prevGhToken === undefined) delete process.env.GITHUB_TOKEN;
+    else process.env.GITHUB_TOKEN = prevGhToken;
+    await new Promise((resolve) => server.close(resolve));
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test("vinisa link writes mocked remote extends config and vinisa sync --since filters old sessions", async () => {
+  const repo = initTempGitRepo("vinisa-link-");
+  const cliPath = path.resolve("dist/cli.js");
+  const received = [];
+  const server = http.createServer((req, res) => {
+    let body = "";
+    req.on("data", (c) => (body += c));
+    req.on("end", () => {
+      received.push(JSON.parse(body));
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ ok: true }));
+    });
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const port = server.address().port;
+
+  try {
+    const linkOut = execFileSync(
+      process.execPath,
+      [cliPath, "link", repo, "--server", "http://localhost:8787", "--project", "acme-web", "--mock"],
+      { encoding: "utf8" }
+    );
+    const linkJson = JSON.parse(linkOut);
+    assert.equal(linkJson.linked, true);
+    assert.equal(linkJson.mocked, true);
+    assert.equal(linkJson.extends, "http://localhost:8787/api/v1/projects/acme-web/policy");
+
+    const cfg = JSON.parse(fs.readFileSync(path.join(repo, ".vinisa.json"), "utf8"));
+    assert.equal(cfg.extends, "http://localhost:8787/api/v1/projects/acme-web/policy");
+
+    // Replace with direct local HTTP sink (no extends fetch) to test --since backfill filter.
+    fs.writeFileSync(
+      path.join(repo, ".vinisa.json"),
+      JSON.stringify({
+        schemaVersion: 1,
+        project: "acme-web",
+        syncTargets: {
+          hq: { type: "http", endpoint: `http://127.0.0.1:${port}/api/v1/sessions` },
+        },
+      }),
+      "utf8"
+    );
+    const oldId = new Date(Date.now() - 45 * 86400_000).toISOString();
+    const recentId = new Date(Date.now() - 2 * 86400_000).toISOString();
+    fs.writeFileSync(
+      path.join(repo, "acme-web.json"),
+      JSON.stringify({
+        project: "acme-web",
+        repoPath: repo,
+        sessions: [
+          {
+            id: oldId,
+            mode: "agent-skill",
+            branch: "main",
+            commitSha: "aaa1111",
+            diffSource: "staged",
+            diffRange: "staged",
+            diffHash: "oldhash",
+            riskLevel: "medium",
+            files: ["old.ts"],
+            qa: [{ question: "Old Q?", answer: "Old answer explaining logic cleanly." }],
+          },
+          {
+            id: recentId,
+            mode: "agent-skill",
+            branch: "main",
+            commitSha: "bbb2222",
+            diffSource: "staged",
+            diffRange: "staged",
+            diffHash: "recenthash",
+            riskLevel: "high",
+            files: ["recent.ts"],
+            qa: [{ question: "Recent Q?", answer: "Recent answer explaining invariants clearly." }],
+          },
+        ],
+      }),
+      "utf8"
+    );
+
+    const { stdout: syncOut } = await execFileAsync(
+      process.execPath,
+      [cliPath, "sync", repo, "--since", "7d"],
+      { encoding: "utf8" }
+    );
+    const syncJson = JSON.parse(syncOut);
+    assert.equal(syncJson.pendingChecked, 1);
+    assert.equal(syncJson.syncedCount, 1);
+    assert.equal(received.length, 1);
+    assert.equal(received[0].session.diffHash, "recenthash");
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});

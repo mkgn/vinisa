@@ -1,4 +1,4 @@
-import type { AdaptiveQuestionsConfig, PresetName, ReceiptConfig, SkillLevel, SyncConfig } from "./types.js";
+import type { AdaptiveQuestionsConfig, CachedSkillRef, ConfigSource, PresetName, ReceiptConfig, SkillLevel, SyncConfig } from "./types.js";
 export declare const CONFIG_FILE_NAME = ".vinisa.json";
 export declare const CURRENT_SCHEMA_VERSION = 1;
 export declare const DEFAULT_ADAPTIVE_QUESTIONS: AdaptiveQuestionsConfig;
@@ -14,10 +14,12 @@ export declare function resolveEffectiveSyncTargets(config: ReceiptConfig): Reco
 export declare function resolveEffectiveSkillLevel(config: ReceiptConfig, cliOverride?: SkillLevel): SkillLevel | undefined;
 export interface LoadedConfig {
     config: ReceiptConfig;
-    source: "default" | ".vinisa.json" | "remote+local" | "preset";
+    source: ConfigSource;
     path?: string;
     extendsUrl?: string;
     lockedKeys?: string[];
+    skillVersionHash?: string;
+    remoteSkills?: CachedSkillRef[];
 }
 export declare function loadRepoConfig(repoPath: string, presetOverride?: PresetName): LoadedConfig;
 export declare function loadRepoConfigWithExtends(repoPath: string, presetOverride?: PresetName): Promise<LoadedConfig>;

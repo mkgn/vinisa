@@ -11,6 +11,8 @@ import {
 } from "./analyze.js";
 import { evaluateCiCheck, readPrBodyFromGitHubEvent } from "./ci.js";
 import {
+  CONFIG_FILE_NAME,
+  isAllowedRemoteUrl,
   loadRepoConfigWithExtends,
   resolveEffectiveSkillLevel,
   resolveEffectiveSyncTargets,
@@ -79,6 +81,7 @@ vinisa (විනිස) v${getCliVersion()} — Zero-key Git diff Q&A & PR Walk
 
 Usage:
   vinisa init [project-path] [options]       Set up .vinisa.json + multi-IDE agent skills in 10s
+  vinisa link --server <url> --project <id>  Link repo to vinisa-hq control plane (supports --mock)
   vinisa update-skills [project-path]        Refresh agent skill/rule files (optional --from <url>)
   vinisa upgrade [project-path]              Migrate .vinisa.json, refresh skills & update hooks
   vinisa scan [project-path] [options]       Scan Git diff & output risk-scored JSON
@@ -103,6 +106,15 @@ Init / Update-Skills Options:
   --runner <cmd>        CLI command written into skills (default: "${DEFAULT_CLI_RUNNER}")
   --all                 Also wire .github/copilot-instructions.md even if .github/ does not exist
   --force               Overwrite existing .vinisa.json
+
+Link Options (vinisa-hq):
+  --server <url>        vinisa-hq server URL (https:// or http://localhost for local dev)
+  --project <id>        Project ID in vinisa-hq
+  --mock                Write remote policy link locally without live handshake (default while HQ API is in progress)
+
+Sync Options:
+  --since <window>      Only sync unsynced sessions newer than window (e.g. 7d, 30d)
+  --all                 Sync all unsynced local sessions (default when --since omitted)
 
 Scan / Diff Options:
   --preset <name>       Temporary preset override for this scan (lite | standard | strict)
@@ -312,6 +324,8 @@ async function main(): Promise<void> {
         "slack-webhook": { type: "string" },
         dir: { type: "string" },
         project: { type: "string" },
+        server: { type: "string" },
+        mock: { type: "boolean" },
         limit: { type: "string" },
         ask: { type: "boolean" },
         local: { type: "boolean" },
@@ -342,6 +356,7 @@ async function main(): Promise<void> {
 
   const knownCommands = new Set([
     "init",
+    "link",
     "update-skills",
     "upgrade",
     "scan",
@@ -408,6 +423,61 @@ async function main(): Promise<void> {
       allIdes: Boolean(values.all),
     });
     console.log(JSON.stringify(res, null, 2));
+    return;
+  }
+
+  if (command === "link") {
+    const repoRoot = getGitRoot(targetPath);
+    const serverRaw = typeof values.server === "string" ? values.server.trim().replace(/\/+$/, "") : "";
+    const projectId = typeof values.project === "string" ? values.project.trim() : "";
+    if (!serverRaw || !projectId) {
+      throw new Error('Usage: vinisa link [project-path] --server <url> --project <id> [--mock]');
+    }
+    if (!isAllowedRemoteUrl(serverRaw)) {
+      throw new Error(`Invalid --server URL "${serverRaw}". Use https:// (or http://localhost for local dev).`);
+    }
+
+    const configPath = path.join(repoRoot, CONFIG_FILE_NAME);
+    let existing: Record<string, unknown> = {};
+    if (fs.existsSync(configPath)) {
+      try {
+        existing = JSON.parse(fs.readFileSync(configPath, "utf8")) as Record<string, unknown>;
+      } catch (err) {
+        throw new Error(`Invalid existing ${CONFIG_FILE_NAME}: ${(err as Error).message}`);
+      }
+    }
+
+    const extendsUrl = `${serverRaw}/api/v1/projects/${encodeURIComponent(projectId)}/policy`;
+    const updated: Record<string, unknown> = {
+      schemaVersion: typeof existing.schemaVersion === "number" ? existing.schemaVersion : CURRENT_SCHEMA_VERSION,
+      ...existing,
+      project: existing.project ?? projectId,
+      extends: extendsUrl,
+    };
+    fs.writeFileSync(configPath, `${JSON.stringify(updated, null, 2)}\n`, "utf8");
+
+    console.log(
+      JSON.stringify(
+        {
+          linked: true,
+          mocked: true,
+          configPath,
+          server: serverRaw,
+          projectId,
+          extends: extendsUrl,
+          nextSteps: [
+            `Commit ${CONFIG_FILE_NAME} (contains no secrets).`,
+            "Add VINISA_HQ_TOKEN=<your-project-token> to your local .env file.",
+            'When ready to backfill historical sessions, run: vinisa sync . --since 30d',
+          ],
+          note: values.mock
+            ? "Mock mode: wrote link locally without contacting vinisa-hq."
+            : "Live HQ handshake not yet enabled; wrote link locally (mock mode).",
+        },
+        null,
+        2
+      )
+    );
     return;
   }
 
@@ -528,6 +598,8 @@ async function main(): Promise<void> {
       diffHash: scan.diffHash,
       riskLevel: scan.riskLevel,
       ...(effectiveSkillLevel ? { skillLevel: effectiveSkillLevel } : {}),
+      configSource: preloadedConfig.source,
+      ...(preloadedConfig.skillVersionHash ? { skillVersionHash: preloadedConfig.skillVersionHash } : {}),
       files: scan.topFiles.map((f) => f.path),
       ...(typeof values.model === "string" && values.model.trim() ? { model: values.model.trim() } : {}),
       ...(existingForHash?.issueNumber !== undefined ? { issueNumber: existingForHash.issueNumber } : {}),
@@ -645,9 +717,23 @@ async function main(): Promise<void> {
     }
 
     const log = loadProjectLog(project, repoPath, outDir);
-    const pending = log.sessions.filter((s) =>
-      targetIds.some((id) => s.syncResults?.[id]?.synced !== true)
-    );
+    const sinceArg = typeof values.since === "string" && values.since.trim() && !values.all
+      ? values.since.trim()
+      : undefined;
+    const sinceDate = sinceArg ? parseSinceToDate(sinceArg) : null;
+    if (sinceArg && !sinceDate) {
+      throw new Error(`Invalid --since value "${sinceArg}". Use e.g. 7d, 30d, 12h, or an ISO date.`);
+    }
+
+    const pending = log.sessions.filter((s) => {
+      if (sinceDate) {
+        const ts = Date.parse(s.id);
+        if (Number.isFinite(ts) && ts < sinceDate.getTime()) {
+          return false;
+        }
+      }
+      return targetIds.some((id) => s.syncResults?.[id]?.synced !== true);
+    });
     if (pending.length === 0) {
       console.log(
         JSON.stringify({ project, targets: targetIds, pendingChecked: 0, syncedCount: 0, failedCount: 0, note: "No pending receipts to sync." }, null, 2)

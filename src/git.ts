@@ -300,6 +300,10 @@ export function scanRepository(options: ScanOptions): ScanResult {
       ...(loadedConfig.lockedKeys && loadedConfig.lockedKeys.length > 0
         ? { lockedKeys: loadedConfig.lockedKeys }
         : {}),
+      ...(loadedConfig.skillVersionHash ? { skillVersionHash: loadedConfig.skillVersionHash } : {}),
+      ...(loadedConfig.remoteSkills && loadedConfig.remoteSkills.length > 0
+        ? { remoteSkills: loadedConfig.remoteSkills }
+        : {}),
       scopeMode: cfg.scopeMode,
       ...(effectiveSkillLevel ? { skillLevel: effectiveSkillLevel } : {}),
       questionMode: cfg.questionMode,

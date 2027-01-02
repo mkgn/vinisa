@@ -94,6 +94,20 @@ export interface FileRisk {
   ignored: boolean;
 }
 
+export type ConfigSource = "default" | ".vinisa.json" | "remote+local" | "remote-cached" | "preset";
+
+export interface RemoteSkillOverride {
+  id: string;
+  content: string;
+  versionHash?: string;
+}
+
+export interface CachedSkillRef {
+  id: string;
+  path: string;
+  versionHash?: string;
+}
+
 export interface ScanResult {
   project: string;
   repoPath: string;
@@ -121,9 +135,11 @@ export interface ScanResult {
   cachedSessionId?: string;
   warning?: string;
   policy: {
-    configSource: "default" | ".vinisa.json" | "remote+local" | "preset";
+    configSource: ConfigSource;
     extendsUrl?: string;
     lockedKeys?: string[];
+    skillVersionHash?: string;
+    remoteSkills?: CachedSkillRef[];
     scopeMode: ScopeMode;
     skillLevel?: SkillLevel;
     questionMode: QuestionMode;
@@ -172,6 +188,8 @@ export interface SessionEntry {
   diffHash: string;
   riskLevel: RiskLevel;
   skillLevel?: SkillLevel;
+  configSource?: ConfigSource;
+  skillVersionHash?: string;
   files: string[];
   model?: string;
   qa: QaPair[];
